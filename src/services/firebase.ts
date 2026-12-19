@@ -9,6 +9,7 @@ import type {
   ShoppingItem,
   SmartDevice,
   TaskItem,
+  WhatsAppSchedule,
 } from '../types';
 
 const firebaseConfig = {
@@ -49,6 +50,7 @@ export interface CloudPayload {
   tarefasListaPadrao?: TaskItem[];
   saudeData?: HealthData;
   saudeByUser?: Record<string, HealthData>;
+  whatsappSchedules?: WhatsAppSchedule[];
   ultimaAtualizacao?: string;
 }
 

@@ -32,9 +32,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             ? 'Senhas Pessoais'
             : pendingTab === 'financeiro'
               ? 'Financeiro'
-              : pendingTab === 'home'
-                ? 'Pagamento no Financeiro'
-                : 'Administrador';
+              : pendingTab === 'whatsapp'
+                ? 'WhatsApp'
+                : pendingTab === 'home'
+                  ? 'Pagamento no Financeiro'
+                  : 'Administrador';
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

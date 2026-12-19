@@ -9,6 +9,7 @@ export type TabId =
   | 'senhas'
   | 'senhas-pessoais'
   | 'financeiro'
+  | 'whatsapp'
   | 'administrador';
 
 export type TvSubPage = 'main' | 'filmes' | 'series' | 'animes' | 'detalhes';
@@ -109,6 +110,43 @@ export interface SmartDevice {
   webhookUrl?: string;
   scheduleTime?: string;
   ativo: boolean;
+}
+
+export type WhatsAppFrequency = 'once' | 'daily' | 'weekly' | 'monthly' | 'interval';
+
+export interface WhatsAppSchedule {
+  id: string;
+  titulo: string;
+  telefone: string;
+  mensagem: string;
+  frequencia: WhatsAppFrequency;
+  intervaloDias?: number;
+  horario: string; // HH:MM
+  timezoneOffsetMinutes?: number;
+  ativo: boolean;
+  ultimoEnvioEm?: string;
+  proximoEnvioEm?: string;
+}
+
+export interface WhatsAppLogEntry {
+  id: string;
+  enviadoEm: string;
+  telefone: string;
+  titulo?: string;
+  mensagemPreview: string;
+  status: 'success' | 'error';
+  detalhe?: string;
+}
+
+export interface WhatsAppStatusResponse {
+  state: 'disconnected' | 'connecting' | 'qr' | 'connected' | 'error';
+  qrDataUrl: string | null;
+  connectedPhone: string | null;
+  connectedName: string | null;
+  lastError: string | null;
+  hasSavedSession: boolean;
+  logs: WhatsAppLogEntry[];
+  schedules: WhatsAppSchedule[];
 }
 
 export type ShoppingCategory =

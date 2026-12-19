@@ -3,6 +3,7 @@ import express, { type Request, type Response } from 'express';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { registerWhatsAppRoutes } from './serverWhatsapp';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -158,6 +159,8 @@ async function startServer() {
       timestamp: new Date().toISOString(),
     });
   });
+
+  registerWhatsAppRoutes(app, __dirname);
 
   app.post('/api/automacao/trigger', async (req: Request, res: Response) => {
     const safeUrl = isSafeExternalHttpUrl(req.body?.webhookUrl);
@@ -1286,7 +1289,13 @@ async function startServer() {
     }
   });
 
-  if (process.env.NODE_ENV !== 'production') {
+  const isBundledServer = path.basename(__filename) === 'server.mjs' || path.basename(__filename) === 'server.js';
+  const isProdMode =
+    process.env.NODE_ENV === 'production' ||
+    process.env.RENDER === 'true' ||
+    isBundledServer;
+
+  if (!isProdMode) {
     if (!process.env.DISABLE_HMR) {
       process.env.DISABLE_HMR = 'true';
     }

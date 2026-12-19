@@ -16,6 +16,7 @@ import { createDefaultSaudeData } from './data/defaultSaude';
 import { ContasSenhasTab } from './components/ContasSenhasTab';
 import { SenhasPessoaisTab } from './components/SenhasPessoaisTab';
 import { FinanceiroTab } from './components/FinanceiroTab';
+import { WhatsAppTab } from './components/WhatsAppTab';
 import { AdministradorTab } from './components/AdministradorTab';
 import { AuthModal } from './components/AuthModal';
 import { PayBillModal } from './components/PayBillModal';
@@ -45,6 +46,7 @@ import type {
   TabId,
   TaskItem,
   ToastMessage,
+  WhatsAppSchedule,
 } from './types';
 
 const DEFAULT_ACESSOS: AccessAccount[] = [
@@ -250,6 +252,10 @@ export default function App() {
     return def;
   });
 
+  const [whatsappSchedules, setWhatsappSchedules] = useState<WhatsAppSchedule[]>(() =>
+    readStorage<WhatsAppSchedule[]>('hiam_whatsappSchedules', [])
+  );
+
   const [currentAdmin, setCurrentAdmin] = useState<AdminUser | null>(() => {
     const stored = readStorage<AdminUser[]>('hiam_adminsList', [DEFAULT_ADMIN]);
     return stored.find((a) => a.vip) || stored[0] || DEFAULT_ADMIN;
@@ -314,6 +320,7 @@ export default function App() {
     tarefasList,
     tarefasListaPadrao,
     saudeByUser,
+    whatsappSchedules,
   });
   stateRef.current = {
     mediaList,
@@ -326,6 +333,7 @@ export default function App() {
     tarefasList,
     tarefasListaPadrao,
     saudeByUser,
+    whatsappSchedules,
   };
 
   const persistAll = useCallback(
@@ -340,6 +348,7 @@ export default function App() {
       tarefasList?: TaskItem[];
       tarefasListaPadrao?: TaskItem[];
       saudeByUser?: Record<string, HealthData>;
+      whatsappSchedules?: WhatsAppSchedule[];
     }) => {
       const merged = {
         mediaList: next.mediaList ?? stateRef.current.mediaList,
@@ -352,6 +361,7 @@ export default function App() {
         tarefasList: next.tarefasList ?? stateRef.current.tarefasList,
         tarefasListaPadrao: next.tarefasListaPadrao ?? stateRef.current.tarefasListaPadrao,
         saudeByUser: next.saudeByUser ?? stateRef.current.saudeByUser,
+        whatsappSchedules: next.whatsappSchedules ?? stateRef.current.whatsappSchedules,
       };
 
       localStorage.setItem('hiam_mediaList', JSON.stringify(merged.mediaList));
@@ -373,6 +383,10 @@ export default function App() {
         JSON.stringify(merged.tarefasListaPadrao)
       );
       localStorage.setItem('hiam_saudeByUser', JSON.stringify(merged.saudeByUser));
+      localStorage.setItem(
+        'hiam_whatsappSchedules',
+        JSON.stringify(merged.whatsappSchedules)
+      );
       updateTimestamp();
 
       if (!cloudBlockedRef.current) {
@@ -502,6 +516,13 @@ export default function App() {
             setSaudeByUser(migrated);
             localStorage.setItem('hiam_saudeByUser', JSON.stringify(migrated));
           }
+          if (Array.isArray(dados.whatsappSchedules)) {
+            setWhatsappSchedules(dados.whatsappSchedules);
+            localStorage.setItem(
+              'hiam_whatsappSchedules',
+              JSON.stringify(dados.whatsappSchedules)
+            );
+          }
 
           // Mirror per-user financeiro_<login> state into localStorage so other devices
           // stay updated even before opening the Financeiro tab.
@@ -559,6 +580,7 @@ export default function App() {
             tarefasList: stateRef.current.tarefasList,
             tarefasListaPadrao: stateRef.current.tarefasListaPadrao,
             saudeByUser: stateRef.current.saudeByUser,
+            whatsappSchedules: stateRef.current.whatsappSchedules,
           }).catch((e) => {
             if (isFirestorePermissionError(e)) {
               cloudBlockedRef.current = true;
@@ -672,6 +694,13 @@ export default function App() {
           const migrated = { admin: dados.saudeData };
           setSaudeByUser(migrated);
           localStorage.setItem('hiam_saudeByUser', JSON.stringify(migrated));
+        }
+        if (Array.isArray(dados.whatsappSchedules)) {
+          setWhatsappSchedules(dados.whatsappSchedules);
+          localStorage.setItem(
+            'hiam_whatsappSchedules',
+            JSON.stringify(dados.whatsappSchedules)
+          );
         }
         const rawDados = dados as Record<string, unknown>;
         const knownAdmins =
@@ -937,6 +966,11 @@ export default function App() {
     persistAll({ saudeByUser: updated });
   };
 
+  const handleSaveWhatsAppSchedules = (nextSchedules: WhatsAppSchedule[]) => {
+    setWhatsappSchedules(nextSchedules);
+    persistAll({ whatsappSchedules: nextSchedules });
+  };
+
   const isVipLogado = Boolean(currentAdmin && currentAdmin.vip === true);
 
   return (
@@ -1105,6 +1139,17 @@ export default function App() {
           />
         )}
 
+        {activeTab === 'whatsapp' && (
+          <WhatsAppTab
+            schedules={whatsappSchedules}
+            onSaveSchedules={handleSaveWhatsAppSchedules}
+            onRequestConfirm={(message, onConfirm) =>
+              setConfirmState({ message, onConfirm })
+            }
+            onNotify={notify}
+          />
+        )}
+
         {activeTab === 'administrador' && (
           <AdministradorTab
             adminsList={adminsList}
@@ -1124,6 +1169,7 @@ export default function App() {
                   tarefasList: stateRef.current.tarefasList,
                   tarefasListaPadrao: stateRef.current.tarefasListaPadrao,
                   saudeByUser: stateRef.current.saudeByUser,
+                  whatsappSchedules: stateRef.current.whatsappSchedules,
                 },
               };
               const blob = new Blob([JSON.stringify(snapshot, null, 2)], {
@@ -1187,6 +1233,10 @@ export default function App() {
                 if (d.saudeByUser && typeof d.saudeByUser === 'object' && !Array.isArray(d.saudeByUser)) {
                   setSaudeByUser(d.saudeByUser as Record<string, HealthData>);
                   nextPayload.saudeByUser = d.saudeByUser as Record<string, HealthData>;
+                }
+                if (Array.isArray(d.whatsappSchedules)) {
+                  setWhatsappSchedules(d.whatsappSchedules as WhatsAppSchedule[]);
+                  nextPayload.whatsappSchedules = d.whatsappSchedules as WhatsAppSchedule[];
                 }
                 if (Object.keys(nextPayload).length === 0) {
                   notify('O arquivo não contém dados compatíveis para restaurar.', 'error');
