@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: automacao-casa
+    runtime: node
+    plan: free
+    buildCommand: npm install --include=dev && npm run build:render
+    startCommand: npm run start:render
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: TMDB_API_KEY
+        sync: false
