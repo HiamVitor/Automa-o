@@ -1,6 +1,15 @@
 import { initializeApp } from 'firebase/app';
 import { getFirestore, doc, setDoc, onSnapshot, getDoc } from 'firebase/firestore';
-import type { AccessAccount, AdminUser, MediaItem, PersonalCredential } from '../types';
+import type {
+  AccessAccount,
+  AdminUser,
+  HealthData,
+  MediaItem,
+  PersonalCredential,
+  ShoppingItem,
+  SmartDevice,
+  TaskItem,
+} from '../types';
 
 const firebaseConfig = {
   apiKey: 'AIzaSyBDyft_hnFxcdA4tBU5Uv1UkRNBr8r1JEY',
@@ -15,20 +24,41 @@ const firebaseConfig = {
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app);
 
+export function isFirestorePermissionError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as { code?: unknown; message?: unknown };
+  if (e.code === 'permission-denied') return true;
+  if (
+    typeof e.message === 'string' &&
+    e.message.toLowerCase().includes('missing or insufficient permissions')
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export interface CloudPayload {
   mediaList?: MediaItem[];
   acessosList?: AccessAccount[];
   senhasPessoaisList?: PersonalCredential[];
   adminsList?: AdminUser[];
+  devicesList?: SmartDevice[];
+  comprasList?: ShoppingItem[];
+  comprasListaPadrao?: ShoppingItem[];
+  tarefasList?: TaskItem[];
+  tarefasListaPadrao?: TaskItem[];
+  saudeData?: HealthData;
+  saudeByUser?: Record<string, HealthData>;
   ultimaAtualizacao?: string;
 }
 
 export async function saveToCloud(payload: CloudPayload): Promise<void> {
   const docRef = doc(db, 'dados', 'principal');
+  const cleanPayload = sanitizeForFirestore(payload);
   await setDoc(
     docRef,
     {
-      ...payload,
+      ...cleanPayload,
       ultimaAtualizacao: new Date().toISOString(),
     },
     { merge: true }
@@ -64,97 +94,167 @@ export function subscribeToCloud(
   );
 }
 
-function toFinanceiroDocKey(userLogin: string): string {
+export function toFinanceiroDocKey(userLogin: string): string {
   const safe = userLogin.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '_');
   return `financeiro_${safe || 'default'}`;
+}
+
+function sanitizeForFirestore<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+export function hasFinanceiroRecords(state: unknown): boolean {
+  if (!state || typeof state !== 'object') return false;
+  const s = state as Record<string, unknown>;
+  const keys = [
+    'accounts',
+    'cards',
+    'movements',
+    'purchases',
+    'personDebts',
+    'loans',
+    'receivables',
+    'recurringReceivables',
+    'recurringExpenses',
+    'logs',
+  ];
+  return keys.some((k) => Array.isArray(s[k]) && (s[k] as unknown[]).length > 0);
 }
 
 export async function saveFinanceiroToCloud(userLogin: string, state: unknown): Promise<void> {
   const key = toFinanceiroDocKey(userLogin);
   const now = new Date().toISOString();
-  try {
-    await setDoc(
+  const cleanState = sanitizeForFirestore(state);
+  const serializedSize = JSON.stringify(cleanState).length;
+
+  const tasks: Promise<void>[] = [
+    setDoc(
       doc(db, 'dados', key),
       {
         userLogin: userLogin.trim().toLowerCase(),
-        state,
+        state: cleanState,
         ultimaAtualizacao: now,
       },
       { merge: true }
-    );
-  } catch {
-    await setDoc(
-      doc(db, 'dados', 'principal'),
-      {
-        [key]: state,
-        ultimaAtualizacao: now,
-      },
-      { merge: true }
+    ),
+  ];
+
+  // Mirror into dados/principal (same doc as all other tabs) so every device's
+  // main cloud listener receives real-time updates & updates the sync clock.
+  if (serializedSize < 500_000) {
+    tasks.push(
+      setDoc(
+        doc(db, 'dados', 'principal'),
+        {
+          [key]: cleanState,
+          [`${key}_updatedAt`]: now,
+          ultimaAtualizacao: now,
+        },
+        { merge: true }
+      )
     );
   }
+
+  const results = await Promise.allSettled(tasks);
+  if (results.every((r) => r.status === 'rejected')) {
+    const firstErr = results[0].status === 'rejected' ? results[0].reason : null;
+    throw firstErr instanceof Error ? firstErr : new Error('Falha ao salvar financeiro na nuvem.');
+  }
+}
+
+function parseTsMs(iso: unknown): number {
+  if (typeof iso !== 'string' || !iso) return 0;
+  const ms = Date.parse(iso);
+  return Number.isNaN(ms) ? 0 : ms;
 }
 
 export async function fetchFinanceiroFromCloud(userLogin: string): Promise<unknown | null> {
   const key = toFinanceiroDocKey(userLogin);
-  try {
-    const snap = await getDoc(doc(db, 'dados', key));
-    if (snap.exists()) {
-      const data = snap.data();
-      if (data && data.state) return data.state;
+  const [subRes, principalRes] = await Promise.allSettled([
+    getDoc(doc(db, 'dados', key)),
+    getDoc(doc(db, 'dados', 'principal')),
+  ]);
+
+  let subState: unknown | null = null;
+  let subTs = 0;
+  if (subRes.status === 'fulfilled' && subRes.value.exists()) {
+    const data = subRes.value.data();
+    if (data && data.state) {
+      subState = data.state;
+      subTs = parseTsMs(data.ultimaAtualizacao);
     }
-  } catch {
-    // Fallback to principal document below
   }
-  try {
-    const principalSnap = await getDoc(doc(db, 'dados', 'principal'));
-    if (principalSnap.exists()) {
-      const data = principalSnap.data();
-      if (data && data[key]) return data[key];
+
+  let principalState: unknown | null = null;
+  let principalTs = 0;
+  if (principalRes.status === 'fulfilled' && principalRes.value.exists()) {
+    const data = principalRes.value.data();
+    if (data && data[key]) {
+      principalState = data[key];
+      principalTs = parseTsMs(data[`${key}_updatedAt`] ?? data.ultimaAtualizacao);
     }
-  } catch {
-    // Ignore cloud fetch failure; local storage handles offline persistence
   }
-  return null;
+
+  if (subState && principalState) {
+    return principalTs > subTs ? principalState : subState;
+  }
+  return subState ?? principalState ?? null;
 }
 
 export function subscribeFinanceiroCloud(
   userLogin: string,
-  onData: (state: unknown | null) => void
+  onData: (state: unknown | null, updatedAt?: string) => void,
+  onError?: (err: unknown) => void
 ): () => void {
   const key = toFinanceiroDocKey(userLogin);
-  let fallbackUnsub: (() => void) | null = null;
+  let latestTsMs = 0;
 
-  const primaryUnsub = onSnapshot(
+  const emitIfFresh = (state: unknown, updatedAtIso: unknown) => {
+    if (!state) return;
+    const tsMs = parseTsMs(updatedAtIso);
+    if (tsMs > 0 && latestTsMs > 0 && tsMs < latestTsMs) {
+      return;
+    }
+    if (tsMs > latestTsMs) {
+      latestTsMs = tsMs;
+    }
+    onData(state, typeof updatedAtIso === 'string' ? updatedAtIso : undefined);
+  };
+
+  const subUnsub = onSnapshot(
     doc(db, 'dados', key),
     (snap) => {
       if (snap.exists()) {
         const data = snap.data();
-        onData(data?.state ?? null);
+        if (data?.state) {
+          emitIfFresh(data.state, data.ultimaAtualizacao);
+        }
       }
     },
-    () => {
-      if (!fallbackUnsub) {
-        fallbackUnsub = onSnapshot(
-          doc(db, 'dados', 'principal'),
-          (snap) => {
-            if (snap.exists()) {
-              const data = snap.data();
-              if (data && data[key]) {
-                onData(data[key]);
-              }
-            }
-          },
-          () => {
-            // Keep local mode if Firestore rules deny read
-          }
-        );
+    (err) => {
+      onError?.(err);
+    }
+  );
+
+  const principalUnsub = onSnapshot(
+    doc(db, 'dados', 'principal'),
+    (snap) => {
+      if (snap.exists()) {
+        const data = snap.data();
+        if (data && data[key]) {
+          emitIfFresh(data[key], data[`${key}_updatedAt`] ?? data.ultimaAtualizacao);
+        }
       }
+    },
+    (err) => {
+      onError?.(err);
     }
   );
 
   return () => {
-    primaryUnsub();
-    if (fallbackUnsub) fallbackUnsub();
+    subUnsub();
+    principalUnsub();
   };
 }
+
 

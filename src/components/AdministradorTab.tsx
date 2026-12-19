@@ -1,11 +1,32 @@
-import React, { useState } from 'react';
-import { UserPlus, Users, Shield, Pencil, Trash2, X } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import {
+  UserPlus,
+  Users,
+  Shield,
+  Pencil,
+  Trash2,
+  X,
+  Download,
+  Upload,
+  HardDrive,
+  Server,
+  RefreshCw,
+} from 'lucide-react';
+import { hashAdminPassword, isHashedPassword } from '../utils/crypto';
+import {
+  getApiBaseUrl,
+  getApiBaseUrlOverride,
+  setApiBaseUrlOverride,
+  testApiConnection,
+} from '../utils/api';
 import type { AdminUser } from '../types';
 
 interface AdministradorTabProps {
   adminsList: AdminUser[];
   currentAdmin: AdminUser | null;
   onSaveAdmins: (nextAdmins: AdminUser[], updatedCurrent?: AdminUser) => void;
+  onExportBackup: () => void;
+  onImportBackup: (rawJson: string) => void;
   onRequestConfirm: (message: string, onConfirm: () => void) => void;
   onNotify: (msg: string, variant?: 'success' | 'error' | 'info') => void;
 }
@@ -14,15 +35,21 @@ export const AdministradorTab: React.FC<AdministradorTabProps> = ({
   adminsList,
   currentAdmin,
   onSaveAdmins,
+  onExportBackup,
+  onImportBackup,
   onRequestConfirm,
   onNotify,
 }) => {
+  const backupInputRef = useRef<HTMLInputElement | null>(null);
   const [modalMode, setModalMode] = useState<'add' | 'edit' | null>(null);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [nome, setNome] = useState('');
   const [login, setLogin] = useState('');
   const [senha, setSenha] = useState('');
   const [vip, setVip] = useState(false);
+  const [apiUrlInput, setApiUrlInput] = useState(() => getApiBaseUrlOverride() || getApiBaseUrl());
+  const [testingApi, setTestingApi] = useState(false);
+  const [activeApiBase, setActiveApiBase] = useState(() => getApiBaseUrl());
 
   const isVip = Boolean(currentAdmin && currentAdmin.vip === true);
 
@@ -47,7 +74,7 @@ export const AdministradorTab: React.FC<AdministradorTabProps> = ({
     setEditingId(adm.id);
     setNome(adm.nome);
     setLogin(adm.login);
-    setSenha(adm.senha);
+    setSenha('');
     setVip(adm.vip);
     setModalMode('edit');
   };
@@ -60,21 +87,33 @@ export const AdministradorTab: React.FC<AdministradorTabProps> = ({
     });
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isVip) return;
 
+    const trimmedPass = senha.trim();
+
     if (modalMode === 'add') {
+      const hashed = await hashAdminPassword(trimmedPass);
       const novo: AdminUser = {
         id: Date.now(),
         nome: nome.trim(),
         login: login.trim(),
-        senha: senha.trim(),
+        senha: hashed,
         vip,
       };
       onSaveAdmins([...adminsList, novo]);
-      onNotify('Administrador cadastrado com sucesso!', 'success');
+      onNotify('Administrador cadastrado com senha protegida!', 'success');
     } else if (modalMode === 'edit' && editingId !== null) {
+      const existing = adminsList.find((a) => a.id === editingId);
+      const finalPass = trimmedPass
+        ? await hashAdminPassword(trimmedPass)
+        : existing
+          ? isHashedPassword(existing.senha)
+            ? existing.senha
+            : await hashAdminPassword(existing.senha)
+          : '';
+
       let updatedSelf: AdminUser | undefined;
       const updated = adminsList.map((a) => {
         if (a.id !== editingId) return a;
@@ -82,7 +121,7 @@ export const AdministradorTab: React.FC<AdministradorTabProps> = ({
           ...a,
           nome: nome.trim(),
           login: login.trim(),
-          senha: senha.trim(),
+          senha: finalPass,
           vip,
         };
         if (currentAdmin && currentAdmin.id === a.id) {
@@ -98,13 +137,13 @@ export const AdministradorTab: React.FC<AdministradorTabProps> = ({
   };
 
   return (
-    <section className="space-y-8">
-      <header className="bg-slate-900/60 border border-slate-800/60 p-6 rounded-2xl backdrop-blur-md shadow-xl flex justify-between items-center gap-4">
-        <div>
-          <span className="text-xs uppercase tracking-widest text-blue-400 font-bold">
+    <section className="space-y-6 sm:space-y-8">
+      <header className="bg-slate-900/60 border border-slate-800/60 p-4 sm:p-6 rounded-2xl backdrop-blur-md shadow-xl flex flex-wrap justify-between items-center gap-4">
+        <div className="min-w-0">
+          <span className="text-[11px] sm:text-xs uppercase tracking-widest text-blue-400 font-bold">
             Painel de Controlo
           </span>
-          <h2 className="text-3xl font-extrabold text-white mt-1">
+          <h2 className="text-2xl sm:text-3xl font-extrabold text-white mt-1">
             Administração do Sistema
           </h2>
         </div>
@@ -113,7 +152,7 @@ export const AdministradorTab: React.FC<AdministradorTabProps> = ({
           <button
             type="button"
             onClick={openAdd}
-            className="bg-blue-600 hover:bg-blue-500 text-white text-sm font-semibold px-4 py-2.5 rounded-xl transition shadow-lg shadow-blue-600/20 flex items-center space-x-2 cursor-pointer whitespace-nowrap shrink-0"
+            className="bg-blue-600 hover:bg-blue-500 text-white text-xs sm:text-sm font-semibold px-3.5 sm:px-4 py-2.5 rounded-xl transition shadow-lg shadow-blue-600/20 flex items-center space-x-2 cursor-pointer whitespace-nowrap shrink-0"
           >
             <UserPlus className="w-4 h-4" />
             <span>Adicionar Administrador</span>
@@ -121,7 +160,7 @@ export const AdministradorTab: React.FC<AdministradorTabProps> = ({
         )}
       </header>
 
-      <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-6 shadow-xl space-y-6">
+      <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 sm:p-6 shadow-xl space-y-5 sm:space-y-6">
         <h3 className="text-lg font-bold text-white flex items-center gap-2">
           <Users className="w-5 h-5 text-blue-400" />
           <span>Administradores Registados</span>
@@ -131,7 +170,7 @@ export const AdministradorTab: React.FC<AdministradorTabProps> = ({
           {adminsList.map((adm) => (
             <div
               key={adm.id}
-              className="bg-slate-950 border border-slate-800 rounded-xl p-4 flex justify-between items-center gap-3"
+              className="bg-slate-950 border border-slate-800 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
             >
               <div className="space-y-1 min-w-0">
                 <h4 className="text-sm font-bold text-white flex items-center gap-2 flex-wrap">
@@ -144,6 +183,11 @@ export const AdministradorTab: React.FC<AdministradorTabProps> = ({
                   >
                     · {adm.vip ? 'VIP' : 'Normal'}
                   </span>
+                  {isHashedPassword(adm.senha) && (
+                    <span className="text-[10px] rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 px-1.5 py-0.5 font-semibold">
+                      Hash SHA-256
+                    </span>
+                  )}
                 </h4>
                 <p className="text-xs text-slate-400">
                   Login: <span className="text-slate-200">{adm.login}</span>
@@ -175,10 +219,168 @@ export const AdministradorTab: React.FC<AdministradorTabProps> = ({
         </div>
       </div>
 
+      {/* BACKUP LOCAL (JSON) */}
+      <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 sm:p-6 shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="space-y-1 min-w-0">
+          <h3 className="text-base sm:text-lg font-bold text-white flex items-center gap-2">
+            <HardDrive className="w-5 h-5 text-cyan-400 shrink-0" />
+            <span>Backup dos Dados (JSON)</span>
+          </h3>
+          <p className="text-xs text-slate-400 max-w-xl">
+            Exporte uma cópia completa de filmes, séries, animes, compras, tarefas, saúde, contas e dispositivos para restaurar quando precisar — ideal enquanto estiver em Modo Local.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <input
+            ref={backupInputRef}
+            type="file"
+            accept="application/json,.json"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = '';
+              if (!file) return;
+              if (file.size > 5 * 1024 * 1024) {
+                onNotify('Arquivo de backup muito grande (máximo 5 MB).', 'error');
+                return;
+              }
+              const reader = new FileReader();
+              reader.onload = () => {
+                const content = typeof reader.result === 'string' ? reader.result : '';
+                if (!content) {
+                  onNotify('Não foi possível ler o arquivo selecionado.', 'error');
+                  return;
+                }
+                onRequestConfirm(
+                  'Restaurar este backup substituirá os dados atuais deste dispositivo. Deseja continuar?',
+                  () => onImportBackup(content)
+                );
+              };
+              reader.onerror = () => {
+                onNotify('Erro ao abrir o arquivo de backup.', 'error');
+              };
+              reader.readAsText(file);
+            }}
+          />
+          <button
+            type="button"
+            onClick={onExportBackup}
+            className="bg-cyan-600 hover:bg-cyan-500 text-white text-xs sm:text-sm font-semibold px-4 py-2.5 rounded-xl transition flex items-center gap-2 cursor-pointer whitespace-nowrap"
+          >
+            <Download className="w-4 h-4" />
+            <span>Exportar backup</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => backupInputRef.current?.click()}
+            className="bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs sm:text-sm font-semibold px-4 py-2.5 rounded-xl transition flex items-center gap-2 cursor-pointer whitespace-nowrap"
+          >
+            <Upload className="w-4 h-4" />
+            <span>Importar backup</span>
+          </button>
+        </div>
+      </div>
+
+      {/* SERVIDOR DA API (GITHUB / ACESSO EXTERNO) */}
+      <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 sm:p-6 shadow-xl space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="space-y-1 min-w-0">
+            <h3 className="text-base sm:text-lg font-bold text-white flex items-center gap-2">
+              <Server className="w-5 h-5 text-indigo-400 shrink-0" />
+              <span>Servidor da API (GitHub / Acesso Externo)</span>
+            </h3>
+            <p className="text-xs text-slate-400 max-w-2xl">
+              Quando este app estiver hospedado como site estático (ex.: GitHub Pages), informe a URL HTTPS do servidor publicado aqui para manter funcionando a busca de Filmes/Séries/Animes e os webhooks da Automação. Deixe vazio para usar o mesmo servidor.
+            </p>
+          </div>
+          <span className="text-[11px] font-mono text-slate-300 bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 shrink-0 max-w-full truncate">
+            Ativo: {activeApiBase || 'mesmo servidor'}
+          </span>
+        </div>
+
+        <div className="flex flex-col sm:flex-row gap-2.5">
+          <input
+            type="url"
+            value={apiUrlInput}
+            onChange={(e) => setApiUrlInput(e.target.value)}
+            disabled={!isVip}
+            placeholder="https://seu-app-publicado.run.app"
+            className="flex-1 bg-slate-950 border border-slate-800 disabled:opacity-60 rounded-xl px-4 py-2.5 text-white text-sm font-mono focus:outline-none focus:border-indigo-500"
+          />
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {isVip && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const saved = setApiBaseUrlOverride(apiUrlInput);
+                    if (!saved.ok) {
+                      onNotify(
+                        'Informe uma URL válida começando com https:// (ou deixe vazio para o servidor local).',
+                        'error'
+                      );
+                      return;
+                    }
+                    setActiveApiBase(getApiBaseUrl());
+                    setApiUrlInput(saved.value || getApiBaseUrl());
+                    onNotify(
+                      saved.value
+                        ? `Servidor da API definido para ${saved.value}`
+                        : 'Usando o mesmo servidor da página.',
+                      'success'
+                    );
+                  }}
+                  className="bg-indigo-600 hover:bg-indigo-500 text-white text-xs sm:text-sm font-semibold px-4 py-2.5 rounded-xl transition cursor-pointer whitespace-nowrap"
+                >
+                  Salvar URL
+                </button>
+                {getApiBaseUrlOverride() && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setApiBaseUrlOverride('');
+                      const fallback = getApiBaseUrl();
+                      setActiveApiBase(fallback);
+                      setApiUrlInput(fallback);
+                      onNotify('Configuração resetada para o padrão.', 'info');
+                    }}
+                    className="bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 text-xs sm:text-sm font-semibold px-3.5 py-2.5 rounded-xl transition cursor-pointer whitespace-nowrap"
+                  >
+                    Usar padrão
+                  </button>
+                )}
+              </>
+            )}
+            <button
+              type="button"
+              disabled={testingApi}
+              onClick={async () => {
+                setTestingApi(true);
+                try {
+                  const res = await testApiConnection(apiUrlInput);
+                  onNotify(res.message, res.ok ? 'success' : 'error');
+                } finally {
+                  setTestingApi(false);
+                }
+              }}
+              className="bg-slate-800 hover:bg-slate-700 disabled:opacity-60 text-cyan-400 border border-slate-700 text-xs sm:text-sm font-semibold px-4 py-2.5 rounded-xl transition flex items-center gap-2 cursor-pointer whitespace-nowrap"
+            >
+              <RefreshCw className={`w-4 h-4 ${testingApi ? 'animate-spin' : ''}`} />
+              <span>{testingApi ? 'Testando...' : 'Testar conexão'}</span>
+            </button>
+          </div>
+        </div>
+        <p className="text-[11px] text-slate-500">
+          Dica: no servidor aqui do AI Studio, adicione a origem do seu GitHub Pages (ex.:{' '}
+          <code className="text-slate-300">https://seuusuario.github.io</code>) na variável{' '}
+          <code className="text-slate-300">ALLOWED_ORIGINS</code> nos Secrets.
+        </p>
+      </div>
+
       {/* MODAL CADASTRO / EDIÇÃO DE ADMIN */}
       {modalMode && (
-        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 w-full max-w-md rounded-3xl p-8 shadow-2xl space-y-6">
+        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-slate-900 border border-slate-800 w-full max-w-md max-h-[92dvh] overflow-y-auto rounded-3xl p-5 sm:p-8 shadow-2xl space-y-5 sm:space-y-6 my-auto">
             <div className="flex justify-between items-center border-b border-slate-800 pb-4">
               <h3 className="text-xl font-bold text-white flex items-center gap-2">
                 {modalMode === 'add' ? (
@@ -202,7 +404,7 @@ export const AdministradorTab: React.FC<AdministradorTabProps> = ({
               </button>
             </div>
 
-            <form onSubmit={handleSubmit} className="space-y-4">
+            <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
               <div>
                 <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1">
                   Nome / Identificação
@@ -231,14 +433,16 @@ export const AdministradorTab: React.FC<AdministradorTabProps> = ({
               </div>
               <div>
                 <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1">
-                  {modalMode === 'add' ? 'Senha de Acesso' : 'Nova Senha (ou manter atual)'}
+                  {modalMode === 'add'
+                    ? 'Senha de Acesso (protegida por hash)'
+                    : 'Nova Senha (deixe vazio para manter a atual)'}
                 </label>
                 <input
-                  type={modalMode === 'add' ? 'password' : 'text'}
-                  required
+                  type="password"
+                  required={modalMode === 'add'}
                   value={senha}
                   onChange={(e) => setSenha(e.target.value)}
-                  placeholder="••••••••"
+                  placeholder={modalMode === 'edit' ? 'Manter senha atual' : '••••••••'}
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-white text-sm focus:outline-none focus:border-blue-500"
                 />
               </div>

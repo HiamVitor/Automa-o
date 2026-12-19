@@ -1,5 +1,17 @@
-import React, { useState } from 'react';
-import { Plus, Key, ExternalLink, Copy, Pencil, Trash2, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import {
+  Plus,
+  Key,
+  ExternalLink,
+  Copy,
+  Pencil,
+  Trash2,
+  X,
+  Eye,
+  EyeOff,
+  ShieldCheck,
+} from 'lucide-react';
+import { decryptVaultSecret, encryptVaultSecret } from '../utils/crypto';
 import type { AdminUser, PersonalCredential } from '../types';
 
 interface SenhasPessoaisTabProps {
@@ -25,10 +37,33 @@ export const SenhasPessoaisTab: React.FC<SenhasPessoaisTabProps> = ({
   const [url, setUrl] = useState('');
   const [login, setLogin] = useState('');
   const [senha, setSenha] = useState('');
+  const [decryptedMap, setDecryptedMap] = useState<Record<number, string>>({});
+  const [revealedIds, setRevealedIds] = useState<Record<number, boolean>>({});
 
   const minhasSenhas = currentAdmin
     ? senhasPessoaisList.filter((item) => item.userLogin === currentAdmin.login)
     : [];
+
+  useEffect(() => {
+    let active = true;
+    const scope = currentAdmin?.login || 'default';
+    Promise.all(
+      minhasSenhas.map(async (item) => {
+        const plain = await decryptVaultSecret(item.senha, scope);
+        return [item.id, plain] as const;
+      })
+    ).then((pairs) => {
+      if (!active) return;
+      const map: Record<number, string> = {};
+      for (const [id, plain] of pairs) {
+        map[id] = plain;
+      }
+      setDecryptedMap(map);
+    });
+    return () => {
+      active = false;
+    };
+  }, [senhasPessoaisList, currentAdmin]);
 
   const openAdd = () => {
     if (!currentAdmin) {
@@ -43,12 +78,14 @@ export const SenhasPessoaisTab: React.FC<SenhasPessoaisTabProps> = ({
     setModalOpen(true);
   };
 
-  const openEdit = (item: PersonalCredential) => {
+  const openEdit = async (item: PersonalCredential) => {
+    const scope = currentAdmin?.login || 'default';
+    const plain = decryptedMap[item.id] ?? (await decryptVaultSecret(item.senha, scope));
     setEditingId(item.id);
     setServico(item.servico);
     setUrl(item.url || '');
     setLogin(item.login);
-    setSenha(item.senha);
+    setSenha(plain);
     setModalOpen(true);
   };
 
@@ -59,9 +96,14 @@ export const SenhasPessoaisTab: React.FC<SenhasPessoaisTabProps> = ({
     });
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!currentAdmin) return;
+
+    const encryptedPass = await encryptVaultSecret(
+      senha.trim(),
+      currentAdmin.login
+    );
 
     if (editingId !== null) {
       const updated = senhasPessoaisList.map((p) =>
@@ -71,12 +113,12 @@ export const SenhasPessoaisTab: React.FC<SenhasPessoaisTabProps> = ({
               servico: servico.trim(),
               url: url.trim(),
               login: login.trim(),
-              senha: senha.trim(),
+              senha: encryptedPass,
             }
           : p
       );
       onSaveSenhasPessoais(updated);
-      onNotify('Credencial atualizada com sucesso!', 'success');
+      onNotify('Credencial criptografada e atualizada com sucesso!', 'success');
     } else {
       const nova: PersonalCredential = {
         id: Date.now(),
@@ -84,37 +126,42 @@ export const SenhasPessoaisTab: React.FC<SenhasPessoaisTabProps> = ({
         servico: servico.trim(),
         url: url.trim(),
         login: login.trim(),
-        senha: senha.trim(),
+        senha: encryptedPass,
       };
       onSaveSenhasPessoais([...senhasPessoaisList, nova]);
-      onNotify('Credencial adicionada com sucesso!', 'success');
+      onNotify('Credencial adicionada ao cofre criptografado!', 'success');
     }
 
     setModalOpen(false);
   };
 
+  const toggleReveal = (id: number) => {
+    setRevealedIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
   return (
-    <section className="space-y-8">
-      <header className="bg-slate-900/60 border border-slate-800/60 p-6 rounded-2xl backdrop-blur-md shadow-xl flex justify-between items-center gap-4">
-        <div>
-          <span className="text-xs uppercase tracking-widest text-purple-400 font-bold">
-            Cofre Pessoal
+    <section className="space-y-6 sm:space-y-8">
+      <header className="bg-slate-900/60 border border-slate-800/60 p-4 sm:p-6 rounded-2xl backdrop-blur-md shadow-xl flex flex-wrap justify-between items-center gap-4">
+        <div className="min-w-0">
+          <span className="text-[11px] sm:text-xs uppercase tracking-widest text-purple-400 font-bold inline-flex items-center gap-1.5">
+            <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+            <span>Cofre Pessoal Criptografado</span>
           </span>
-          <h2 className="text-3xl font-extrabold text-white mt-1">
+          <h2 className="text-2xl sm:text-3xl font-extrabold text-white mt-1">
             Senhas e Contas Pessoais
           </h2>
         </div>
         <button
           type="button"
           onClick={openAdd}
-          className="bg-purple-600 hover:bg-purple-500 text-white text-sm font-semibold px-4 py-2.5 rounded-xl transition shadow-lg shadow-purple-600/20 flex items-center space-x-2 cursor-pointer whitespace-nowrap shrink-0"
+          className="bg-purple-600 hover:bg-purple-500 text-white text-xs sm:text-sm font-semibold px-3.5 sm:px-4 py-2.5 rounded-xl transition shadow-lg shadow-purple-600/20 flex items-center space-x-2 cursor-pointer whitespace-nowrap shrink-0"
         >
           <Plus className="w-4 h-4" />
           <span>Adicionar Credencial</span>
         </button>
       </header>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 sm:gap-6">
         {!currentAdmin ? (
           <div className="col-span-full bg-slate-900/60 border border-slate-800 p-8 rounded-2xl text-center text-slate-400">
             <p className="text-white">
@@ -126,86 +173,107 @@ export const SenhasPessoaisTab: React.FC<SenhasPessoaisTabProps> = ({
             <p className="text-white">Nenhuma credencial pessoal encontrada.</p>
           </div>
         ) : (
-          minhasSenhas.map((item) => (
-            <div
-              key={item.id}
-              className="bg-slate-900/90 border border-slate-800 rounded-2xl p-6 shadow-xl space-y-4"
-            >
-              <div className="flex justify-between items-start border-b border-slate-800 pb-3 gap-2">
-                <div className="min-w-0">
-                  <h3 className="text-lg font-bold text-white flex items-center gap-2">
-                    <Key className="w-4 h-4 text-purple-400 shrink-0" />
-                    <span className="truncate">{item.servico}</span>
-                  </h3>
-                  {item.url && (
-                    <a
-                      href={item.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-xs text-blue-400 hover:underline inline-flex items-center gap-1 mt-1 truncate max-w-full"
+          minhasSenhas.map((item) => {
+            const plainPass = decryptedMap[item.id] ?? '••••••••';
+            const isRevealed = Boolean(revealedIds[item.id]);
+            return (
+              <div
+                key={item.id}
+                className="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 sm:p-6 shadow-xl space-y-4"
+              >
+                <div className="flex justify-between items-start border-b border-slate-800 pb-3 gap-2">
+                  <div className="min-w-0">
+                    <h3 className="text-lg font-bold text-white flex items-center gap-2">
+                      <Key className="w-4 h-4 text-purple-400 shrink-0" />
+                      <span className="truncate">{item.servico}</span>
+                    </h3>
+                    {item.url && /^https?:\/\//i.test(item.url) && (
+                      <a
+                        href={item.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-xs text-blue-400 hover:underline inline-flex items-center gap-1 mt-1 truncate max-w-full"
+                      >
+                        <ExternalLink className="w-3 h-3 shrink-0" />
+                        <span className="truncate">{item.url}</span>
+                      </a>
+                    )}
+                  </div>
+                  <div className="flex items-center space-x-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => void openEdit(item)}
+                      className="text-amber-400 hover:text-amber-300 p-2 text-xs cursor-pointer"
+                      title="Editar"
                     >
-                      <ExternalLink className="w-3 h-3 shrink-0" />
-                      <span className="truncate">{item.url}</span>
-                    </a>
-                  )}
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDelete(item.id)}
+                      className="text-rose-400 hover:text-rose-300 p-2 text-xs cursor-pointer"
+                      title="Excluir"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
-                <div className="flex items-center space-x-1 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => openEdit(item)}
-                    className="text-amber-400 hover:text-amber-300 p-2 text-xs cursor-pointer"
-                    title="Editar"
-                  >
-                    <Pencil className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleDelete(item.id)}
-                    className="text-rose-400 hover:text-rose-300 p-2 text-xs cursor-pointer"
-                    title="Excluir"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
 
-              <div className="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-2 text-xs">
-                <div className="bg-slate-900 p-2.5 rounded-lg flex justify-between items-center gap-2 border border-slate-800">
-                  <span className="text-slate-400 truncate">
-                    Login: <strong className="text-white">{item.login}</strong>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => onCopy(item.login)}
-                    className="text-slate-400 hover:text-purple-400 shrink-0 cursor-pointer"
-                    title="Copiar"
-                  >
-                    <Copy className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-                <div className="bg-slate-900 p-2.5 rounded-lg flex justify-between items-center gap-2 border border-slate-800">
-                  <span className="text-slate-400 truncate">
-                    Senha: <strong className="text-white">{item.senha}</strong>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => onCopy(item.senha)}
-                    className="text-slate-400 hover:text-purple-400 shrink-0 cursor-pointer"
-                    title="Copiar"
-                  >
-                    <Copy className="w-3.5 h-3.5" />
-                  </button>
+                <div className="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-2 text-xs">
+                  <div className="bg-slate-900 p-2.5 rounded-lg flex justify-between items-center gap-2 border border-slate-800">
+                    <span className="text-slate-400 truncate">
+                      Login: <strong className="text-white">{item.login}</strong>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onCopy(item.login)}
+                      className="text-slate-400 hover:text-purple-400 shrink-0 cursor-pointer"
+                      title="Copiar"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <div className="bg-slate-900 p-2.5 rounded-lg flex justify-between items-center gap-2 border border-slate-800">
+                    <span className="text-slate-400 truncate">
+                      Senha:{' '}
+                      <strong className="text-white font-mono">
+                        {isRevealed ? plainPass : '••••••••'}
+                      </strong>
+                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => toggleReveal(item.id)}
+                        className="text-slate-400 hover:text-white cursor-pointer"
+                        title={isRevealed ? 'Ocultar senha' : 'Mostrar senha'}
+                      >
+                        {isRevealed ? (
+                          <EyeOff className="w-3.5 h-3.5" />
+                        ) : (
+                          <Eye className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onCopy(plainPass)}
+                        className="text-slate-400 hover:text-purple-400 cursor-pointer"
+                        title="Copiar senha"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
                 </div>
               </div>
-            </div>
-          ))
+            );
+          })
         )}
       </div>
 
       {/* MODAL ADICIONAR / EDITAR SENHA PESSOAL */}
       {modalOpen && (
-        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 w-full max-w-md rounded-3xl p-8 shadow-2xl space-y-6">
+        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-slate-900 border border-slate-800 w-full max-w-md max-h-[92dvh] overflow-y-auto rounded-3xl p-5 sm:p-8 shadow-2xl space-y-5 sm:space-y-6 my-auto">
             <div className="flex justify-between items-center border-b border-slate-800 pb-4">
               <h3 className="text-xl font-bold text-white flex items-center gap-2">
                 {editingId !== null ? (
@@ -229,7 +297,7 @@ export const SenhasPessoaisTab: React.FC<SenhasPessoaisTabProps> = ({
               </button>
             </div>
 
-            <form onSubmit={handleSubmit} className="space-y-4">
+            <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
               <div>
                 <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1">
                   Serviço / Site / App
@@ -270,7 +338,7 @@ export const SenhasPessoaisTab: React.FC<SenhasPessoaisTabProps> = ({
               </div>
               <div>
                 <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1">
-                  Senha
+                  Senha (será criptografada na nuvem)
                 </label>
                 <input
                   type="text"
