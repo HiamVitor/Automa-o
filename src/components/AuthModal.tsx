@@ -32,8 +32,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             ? 'Senhas Pessoais'
             : pendingTab === 'financeiro'
               ? 'Financeiro'
-              : pendingTab === 'whatsapp'
-                ? 'WhatsApp'
+              : pendingTab === 'viagens'
+                ? 'Viagens & Datas'
                 : pendingTab === 'home'
                   ? 'Pagamento no Financeiro'
                   : 'Administrador';

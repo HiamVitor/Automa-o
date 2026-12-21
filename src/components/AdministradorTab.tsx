@@ -11,6 +11,8 @@ import {
   HardDrive,
   Server,
   RefreshCw,
+  RotateCcw,
+  Trash,
 } from 'lucide-react';
 import { hashAdminPassword, isHashedPassword } from '../utils/crypto';
 import {
@@ -19,11 +21,16 @@ import {
   setApiBaseUrlOverride,
   testApiConnection,
 } from '../utils/api';
-import type { AdminUser } from '../types';
+import { PERMISSION_TAB_OPTIONS } from '../data/defaultTravelData';
+import type { AdminUser, TabId, TrashItem } from '../types';
 
 interface AdministradorTabProps {
   adminsList: AdminUser[];
   currentAdmin: AdminUser | null;
+  trashItems: TrashItem[];
+  onRestoreTrashItem: (trashId: string) => void;
+  onDeleteTrashItem: (trashId: string) => void;
+  onEmptyTrash: () => void;
   onSaveAdmins: (nextAdmins: AdminUser[], updatedCurrent?: AdminUser) => void;
   onExportBackup: () => void;
   onImportBackup: (rawJson: string) => void;
@@ -34,6 +41,10 @@ interface AdministradorTabProps {
 export const AdministradorTab: React.FC<AdministradorTabProps> = ({
   adminsList,
   currentAdmin,
+  trashItems,
+  onRestoreTrashItem,
+  onDeleteTrashItem,
+  onEmptyTrash,
   onSaveAdmins,
   onExportBackup,
   onImportBackup,
@@ -47,6 +58,8 @@ export const AdministradorTab: React.FC<AdministradorTabProps> = ({
   const [login, setLogin] = useState('');
   const [senha, setSenha] = useState('');
   const [vip, setVip] = useState(false);
+  const [restrictTabs, setRestrictTabs] = useState(false);
+  const [allowedTabs, setAllowedTabs] = useState<TabId[]>([]);
   const [apiUrlInput, setApiUrlInput] = useState(() => getApiBaseUrlOverride() || getApiBaseUrl());
   const [testingApi, setTestingApi] = useState(false);
   const [activeApiBase, setActiveApiBase] = useState(() => getApiBaseUrl());
@@ -63,6 +76,8 @@ export const AdministradorTab: React.FC<AdministradorTabProps> = ({
     setLogin('');
     setSenha('');
     setVip(false);
+    setRestrictTabs(false);
+    setAllowedTabs(['automacao', 'tv', 'compras', 'tarefas', 'viagens']);
     setModalMode('add');
   };
 
@@ -76,7 +91,20 @@ export const AdministradorTab: React.FC<AdministradorTabProps> = ({
     setLogin(adm.login);
     setSenha('');
     setVip(adm.vip);
+    const hasCustom = Array.isArray(adm.allowedTabs);
+    setRestrictTabs(hasCustom);
+    setAllowedTabs(
+      hasCustom
+        ? adm.allowedTabs!
+        : PERMISSION_TAB_OPTIONS.map((t) => t.id)
+    );
     setModalMode('edit');
+  };
+
+  const toggleAllowedTab = (tabId: TabId) => {
+    setAllowedTabs((prev) =>
+      prev.includes(tabId) ? prev.filter((id) => id !== tabId) : [...prev, tabId]
+    );
   };
 
   const handleDelete = (id: number) => {
@@ -93,6 +121,8 @@ export const AdministradorTab: React.FC<AdministradorTabProps> = ({
 
     const trimmedPass = senha.trim();
 
+    const computedAllowedTabs = !vip && restrictTabs ? allowedTabs : undefined;
+
     if (modalMode === 'add') {
       const hashed = await hashAdminPassword(trimmedPass);
       const novo: AdminUser = {
@@ -101,9 +131,10 @@ export const AdministradorTab: React.FC<AdministradorTabProps> = ({
         login: login.trim(),
         senha: hashed,
         vip,
+        ...(computedAllowedTabs !== undefined ? { allowedTabs: computedAllowedTabs } : {}),
       };
       onSaveAdmins([...adminsList, novo]);
-      onNotify('Administrador cadastrado com senha protegida!', 'success');
+      onNotify('Morador / Administrador cadastrado!', 'success');
     } else if (modalMode === 'edit' && editingId !== null) {
       const existing = adminsList.find((a) => a.id === editingId);
       const finalPass = trimmedPass
@@ -124,13 +155,18 @@ export const AdministradorTab: React.FC<AdministradorTabProps> = ({
           senha: finalPass,
           vip,
         };
+        if (computedAllowedTabs !== undefined) {
+          edited.allowedTabs = computedAllowedTabs;
+        } else {
+          delete edited.allowedTabs;
+        }
         if (currentAdmin && currentAdmin.id === a.id) {
           updatedSelf = edited;
         }
         return edited;
       });
       onSaveAdmins(updated, updatedSelf);
-      onNotify('Administrador atualizado com sucesso!', 'success');
+      onNotify('Permissões e dados atualizados!', 'success');
     }
 
     setModalMode(null);
@@ -192,6 +228,11 @@ export const AdministradorTab: React.FC<AdministradorTabProps> = ({
                 <p className="text-xs text-slate-400">
                   Login: <span className="text-slate-200">{adm.login}</span>
                 </p>
+                {!adm.vip && Array.isArray(adm.allowedTabs) && (
+                  <p className="text-[11px] text-cyan-300/90">
+                    Abas liberadas: {adm.allowedTabs.length === 0 ? 'Apenas Início' : adm.allowedTabs.length}
+                  </p>
+                )}
               </div>
 
               {isVip && (
@@ -217,6 +258,80 @@ export const AdministradorTab: React.FC<AdministradorTabProps> = ({
             </div>
           ))}
         </div>
+      </div>
+
+      {/* LIXEIRA E RECUPERAÇÃO DE ITENS */}
+      <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-4 sm:p-6 shadow-xl space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-1">
+            <h3 className="text-base sm:text-lg font-bold text-white flex items-center gap-2">
+              <Trash className="w-5 h-5 text-rose-400 shrink-0" />
+              <span>Lixeira ({trashItems.length})</span>
+            </h3>
+            <p className="text-xs text-slate-400">
+              Itens excluídos em Compras, Tarefas, Contas, Senhas, TV, Recados, Viagens ou Datas ficam guardados aqui para recuperação.
+            </p>
+          </div>
+          {trashItems.length > 0 && (
+            <button
+              type="button"
+              onClick={() =>
+                onRequestConfirm(
+                  'Deseja esvaziar a Lixeira permanentemente? Esta ação não poderá ser desfeita.',
+                  onEmptyTrash
+                )
+              }
+              className="px-3.5 py-2 rounded-xl bg-rose-600/20 hover:bg-rose-600/30 border border-rose-500/30 text-rose-300 text-xs font-semibold cursor-pointer"
+            >
+              Esvaziar lixeira
+            </button>
+          )}
+        </div>
+
+        {trashItems.length === 0 ? (
+          <div className="bg-slate-950 border border-slate-800 rounded-xl px-4 py-4 text-xs text-slate-500 text-center">
+            A lixeira está vazia.
+          </div>
+        ) : (
+          <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
+            {trashItems.map((entry) => (
+              <div
+                key={entry.id}
+                className="bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">
+                      {entry.entityLabel}
+                    </span>
+                    <span className="text-slate-500 text-[10px]">{entry.deletedAt}</span>
+                  </div>
+                  <p className="text-sm font-semibold text-white truncate mt-0.5">
+                    {entry.itemName}
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => onRestoreTrashItem(entry.id)}
+                    className="px-2.5 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/30 text-emerald-300 font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Restaurar</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onDeleteTrashItem(entry.id)}
+                    className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-rose-400 cursor-pointer"
+                    title="Excluir definitivamente"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* BACKUP LOCAL (JSON) */}
@@ -459,10 +574,60 @@ export const AdministradorTab: React.FC<AdministradorTabProps> = ({
                     Definir como Administrador VIP
                   </span>
                   <span className="text-slate-400">
-                    Atribui privilégios e distintivo VIP à conta.
+                    Acesso total a todas as abas e gestão de moradores.
                   </span>
                 </div>
               </label>
+
+              {!vip && (
+                <div className="bg-slate-950 border border-slate-800/80 p-3.5 rounded-xl space-y-3">
+                  <label className="flex items-center space-x-3 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={restrictTabs}
+                      onChange={(e) => setRestrictTabs(e.target.checked)}
+                      className="w-4 h-4 accent-cyan-500 rounded cursor-pointer"
+                    />
+                    <div className="text-xs">
+                      <span className="font-bold text-white block">
+                        Limitar abas permitidas para este morador
+                      </span>
+                      <span className="text-slate-400">
+                        Escolha exatamente quais áreas este login pode ver.
+                      </span>
+                    </div>
+                  </label>
+
+                  {restrictTabs && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1">
+                      {PERMISSION_TAB_OPTIONS.map((opt) => {
+                        const checked = allowedTabs.includes(opt.id);
+                        return (
+                          <label
+                            key={opt.id}
+                            className={`flex items-start gap-2 p-2 rounded-lg border text-xs cursor-pointer transition ${
+                              checked
+                                ? 'bg-cyan-500/10 border-cyan-500/30 text-white'
+                                : 'bg-slate-900 border-slate-800 text-slate-400'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleAllowedTab(opt.id)}
+                              className="w-3.5 h-3.5 mt-0.5 accent-cyan-500 cursor-pointer shrink-0"
+                            />
+                            <span className="min-w-0">
+                              <span className="font-semibold block leading-tight">{opt.label}</span>
+                              <span className="text-[10px] text-slate-500 block">{opt.description}</span>
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
 
               <div className="flex justify-end space-x-3 pt-4 border-t border-slate-800">
                 <button

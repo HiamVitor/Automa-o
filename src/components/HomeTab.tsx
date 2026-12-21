@@ -17,17 +17,32 @@ import {
   ShoppingCart,
   ClipboardCheck,
   HeartPulse,
+  Plane,
+  CalendarHeart,
+  ShieldCheck as ShieldCheckIcon,
+  Cake,
+  Sparkles,
+  Bell,
+  BellRing,
 } from 'lucide-react';
+import { HomeWeatherWidget } from './HomeWeatherWidget';
+import { HomeNotesWidget } from './HomeNotesWidget';
+import { getDaysUntilDate, type ViagensSubTab } from './ViagensTab';
+import { canAccessTab } from '../data/defaultTravelData';
 import type {
   AccessAccount,
   AdminUser,
   HealthData,
+  HouseNote,
+  ImportantDateItem,
   MediaItem,
   PersonalCredential,
   ShoppingItem,
   SmartDevice,
   TabId,
   TaskItem,
+  TravelChecklistItem,
+  WeatherConfig,
 } from '../types';
 
 interface HomeTabProps {
@@ -39,6 +54,14 @@ interface HomeTabProps {
   tarefasList: TaskItem[];
   saudeData: HealthData;
   currentAdmin: AdminUser | null;
+  houseNotes: HouseNote[];
+  weatherConfig: WeatherConfig | null;
+  importantDates: ImportantDateItem[];
+  travelModeActive: boolean;
+  travelChecklist: TravelChecklistItem[];
+  onSaveHouseNotes: (next: HouseNote[]) => void;
+  onSaveWeatherConfig: (next: WeatherConfig) => void;
+  onOpenViagensSubTab: (subTab: ViagensSubTab) => void;
   onSelectTab: (tab: TabId) => void;
   onRequestProtectedTab: (tab: TabId) => void;
   onToggleDevice: (id: string) => void;
@@ -47,6 +70,10 @@ interface HomeTabProps {
   onPayBill: (acc: AccessAccount) => void;
   onOpenMedia: (item: MediaItem) => void;
   onOpenDevice: (dev: SmartDevice) => void;
+  onNotify: (msg: string, variant?: 'success' | 'error' | 'info') => void;
+  alertCount: number;
+  alertsEnabled: boolean;
+  onOpenAlerts: () => void;
 }
 
 interface DueBillItem {
@@ -117,6 +144,14 @@ export const HomeTab: React.FC<HomeTabProps> = ({
   tarefasList,
   saudeData,
   currentAdmin,
+  houseNotes,
+  weatherConfig,
+  importantDates,
+  travelModeActive,
+  travelChecklist,
+  onSaveHouseNotes,
+  onSaveWeatherConfig,
+  onOpenViagensSubTab,
   onSelectTab,
   onRequestProtectedTab,
   onToggleDevice,
@@ -125,8 +160,25 @@ export const HomeTab: React.FC<HomeTabProps> = ({
   onPayBill,
   onOpenMedia,
   onOpenDevice,
+  onNotify,
+  alertCount,
+  alertsEnabled,
+  onOpenAlerts,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
+
+  const upcomingDates = useMemo(() => {
+    return importantDates
+      .map((item) => ({
+        item,
+        ...getDaysUntilDate(item.data, item.recorrenteAnual),
+      }))
+      .filter((entry) => entry.days >= 0 && entry.days <= 30)
+      .sort((a, b) => a.days - b.days)
+      .slice(0, 4);
+  }, [importantDates]);
+
+  const travelDoneCount = travelChecklist.filter((c) => c.feito).length;
 
   const dueBills = useMemo(() => computeDueBills(acessosList), [acessosList]);
   const hasAnyDueConfigured = useMemo(
@@ -233,7 +285,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
     currentAdmin,
   ]);
 
-  const cards: {
+  const allCards: {
     id: TabId;
     title: string;
     description: string;
@@ -273,6 +325,14 @@ export const HomeTab: React.FC<HomeTabProps> = ({
       icon: <ClipboardCheck className="w-6 h-6" />,
       accentBox: 'bg-cyan-500/10 border-cyan-500/20 text-cyan-400',
       hoverBorder: 'hover:border-cyan-500/50',
+    },
+    {
+      id: 'viagens',
+      title: 'Viagens & Datas',
+      description: 'Planejador de viagens, checklist de mala, Modo Viagem e aniversários.',
+      icon: <Plane className="w-6 h-6" />,
+      accentBox: 'bg-teal-500/10 border-teal-500/20 text-teal-400',
+      hoverBorder: 'hover:border-teal-500/50',
     },
     {
       id: 'saude',
@@ -322,13 +382,14 @@ export const HomeTab: React.FC<HomeTabProps> = ({
     {
       id: 'administrador',
       title: 'Administrador',
-      description: 'Gestão de utilizadores, administradores e definições do sistema.',
+      description: 'Gestão de moradores, permissões, backup e Lixeira.',
       icon: <UserCog className="w-6 h-6" />,
       accentBox: 'bg-blue-500/10 border-blue-500/20 text-blue-400',
       hoverBorder: 'hover:border-blue-400/50',
       protected: true,
     },
   ];
+  const cards = allCards.filter((card) => canAccessTab(currentAdmin, card.id));
 
   return (
     <section className="space-y-5 sm:space-y-6">
@@ -342,11 +403,35 @@ export const HomeTab: React.FC<HomeTabProps> = ({
           </h2>
         </div>
         <div className="flex flex-col items-stretch md:items-end gap-2 w-full md:w-auto">
-          <div className="flex items-center space-x-2.5 bg-slate-800/60 px-3.5 py-2 rounded-xl border border-slate-700/50 self-start md:self-end max-w-full">
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-            <span className="text-xs sm:text-sm font-medium text-slate-300 truncate">
-              Residência Principal Configurada
-            </span>
+          <div className="flex flex-wrap items-center gap-2 self-start md:self-end max-w-full">
+            <button
+              type="button"
+              onClick={onOpenAlerts}
+              className={`inline-flex items-center gap-2 px-3 py-2 rounded-xl border text-xs sm:text-sm font-semibold transition cursor-pointer ${
+                alertCount > 0
+                  ? 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/40 text-amber-200'
+                  : 'bg-slate-800/70 hover:bg-slate-700/80 border-slate-700/60 text-slate-200'
+              }`}
+              title="Configurar e ver Alertas no Aparelho"
+            >
+              {alertsEnabled ? (
+                <BellRing className="w-4 h-4 text-amber-400 shrink-0" />
+              ) : (
+                <Bell className="w-4 h-4 text-slate-300 shrink-0" />
+              )}
+              <span>Alertas</span>
+              {alertCount > 0 && (
+                <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center leading-none">
+                  {alertCount > 9 ? '9+' : alertCount}
+                </span>
+              )}
+            </button>
+            <div className="flex items-center space-x-2.5 bg-slate-800/60 px-3.5 py-2 rounded-xl border border-slate-700/50 max-w-full">
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span className="text-xs sm:text-sm font-medium text-slate-300 truncate">
+                Residência Principal Configurada
+              </span>
+            </div>
           </div>
           <div className="relative w-full md:w-72">
             <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -655,6 +740,114 @@ export const HomeTab: React.FC<HomeTabProps> = ({
               ))}
             </div>
           )}
+        </div>
+      )}
+
+      {/* BANNER MODO VIAGEM ATIVO */}
+      {travelModeActive && (
+        <div className="bg-amber-500/10 border border-amber-500/35 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="p-2 rounded-xl bg-amber-500/20 text-amber-300 shrink-0">
+              <ShieldCheckIcon className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-sm font-bold text-amber-200">Modo Viagem Ativo</p>
+              <p className="text-xs text-amber-200/80">
+                Checklist de saída: {travelDoneCount} de {travelChecklist.length} itens conferidos.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => onOpenViagensSubTab('modo-viagem')}
+            className="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold cursor-pointer shrink-0"
+          >
+            Abrir checklist
+          </button>
+        </div>
+      )}
+
+      {/* PREVISÃO DO TEMPO + QUADRO DE RECADOS */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-5">
+        <HomeWeatherWidget
+          config={weatherConfig}
+          onSaveConfig={onSaveWeatherConfig}
+          onNotify={onNotify}
+        />
+        <HomeNotesWidget
+          notes={houseNotes}
+          currentAdmin={currentAdmin}
+          onSaveNotes={onSaveHouseNotes}
+          onNotify={onNotify}
+        />
+      </div>
+
+      {/* PRÓXIMOS ANIVERSÁRIOS E DATAS */}
+      {upcomingDates.length > 0 && (
+        <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-4 sm:p-5 shadow-lg space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <div className="p-2 rounded-xl bg-pink-500/10 border border-pink-500/20 text-pink-400">
+                <CalendarHeart className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-white">
+                  Próximos Aniversários e Datas
+                </h3>
+                <p className="text-xs text-slate-400">Eventos nos próximos 30 dias</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => onOpenViagensSubTab('datas')}
+              className="text-xs font-semibold text-pink-400 hover:text-pink-300 cursor-pointer"
+            >
+              Ver todas →
+            </button>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+            {upcomingDates.map(({ item, days, nextDateStr }) => {
+              const isToday = days === 0;
+              const isSoon = days > 0 && days <= 7;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onOpenViagensSubTab('datas')}
+                  className={`text-left rounded-xl p-3 border transition cursor-pointer flex items-center justify-between gap-2 ${
+                    isToday
+                      ? 'bg-pink-950/40 border-pink-500/50'
+                      : isSoon
+                        ? 'bg-amber-950/20 border-amber-500/40'
+                        : 'bg-slate-950 border-slate-800 hover:border-slate-700'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    {item.tipo === 'aniversario' ? (
+                      <Cake className="w-4 h-4 text-pink-400 shrink-0" />
+                    ) : (
+                      <Sparkles className="w-4 h-4 text-amber-400 shrink-0" />
+                    )}
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-white truncate">{item.titulo}</p>
+                      <p className="text-[11px] text-slate-400">{nextDateStr}</p>
+                    </div>
+                  </div>
+                  <span
+                    className={`text-[11px] font-bold px-2 py-0.5 rounded-md shrink-0 ${
+                      isToday
+                        ? 'bg-pink-600 text-white'
+                        : isSoon
+                          ? 'bg-amber-500/20 text-amber-300'
+                          : 'bg-slate-800 text-slate-300'
+                    }`}
+                  >
+                    {isToday ? 'Hoje!' : `${days}d`}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </div>
       )}
 

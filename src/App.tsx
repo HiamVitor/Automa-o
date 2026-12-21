@@ -16,11 +16,13 @@ import { createDefaultSaudeData } from './data/defaultSaude';
 import { ContasSenhasTab } from './components/ContasSenhasTab';
 import { SenhasPessoaisTab } from './components/SenhasPessoaisTab';
 import { FinanceiroTab } from './components/FinanceiroTab';
-import { WhatsAppTab } from './components/WhatsAppTab';
+import { ViagensTab, type ViagensSubTab } from './components/ViagensTab';
+import { AlertsModal } from './components/AlertsModal';
 import { AdministradorTab } from './components/AdministradorTab';
 import { AuthModal } from './components/AuthModal';
 import { PayBillModal } from './components/PayBillModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { DEFAULT_TRAVEL_CHECKLIST, canAccessTab } from './data/defaultTravelData';
 import {
   fetchFromCloudOnce,
   isFirestorePermissionError,
@@ -35,18 +37,30 @@ import {
 } from './utils/crypto';
 import { buildApiUrl } from './utils/api';
 import { triggerLocalDeviceByIp } from './utils/localNetwork';
+import {
+  DEFAULT_NOTIFICATION_PREFS,
+  computeActiveAlerts,
+  dispatchPendingDeviceAlerts,
+} from './utils/deviceNotifications';
 import type {
   AccessAccount,
   AdminUser,
   HealthData,
+  HouseNote,
+  ImportantDateItem,
   MediaItem,
+  NotificationPrefs,
   PersonalCredential,
   ShoppingItem,
   SmartDevice,
   TabId,
   TaskItem,
   ToastMessage,
-  WhatsAppSchedule,
+  TrashEntityType,
+  TrashItem,
+  TravelChecklistItem,
+  TripItem,
+  WeatherConfig,
 } from './types';
 
 const DEFAULT_ACESSOS: AccessAccount[] = [
@@ -252,9 +266,46 @@ export default function App() {
     return def;
   });
 
-  const [whatsappSchedules, setWhatsappSchedules] = useState<WhatsAppSchedule[]>(() =>
-    readStorage<WhatsAppSchedule[]>('hiam_whatsappSchedules', [])
+  const [notificationPrefs, setNotificationPrefs] = useState<NotificationPrefs>(() => {
+    const stored = readStorage<Partial<NotificationPrefs> | null>(
+      'hiam_notificationPrefs',
+      null
+    );
+    return stored ? { ...DEFAULT_NOTIFICATION_PREFS, ...stored } : DEFAULT_NOTIFICATION_PREFS;
+  });
+  const [alertsModalOpen, setAlertsModalOpen] = useState(false);
+
+  const [houseNotes, setHouseNotes] = useState<HouseNote[]>(() =>
+    readStorage<HouseNote[]>('hiam_houseNotes', [])
   );
+
+  const [weatherConfig, setWeatherConfig] = useState<WeatherConfig | null>(() =>
+    readStorage<WeatherConfig | null>('hiam_weatherConfig', null)
+  );
+
+  const [tripsList, setTripsList] = useState<TripItem[]>(() =>
+    readStorage<TripItem[]>('hiam_tripsList', [])
+  );
+
+  const [travelModeActive, setTravelModeActive] = useState<boolean>(() =>
+    readStorage<boolean>('hiam_travelModeActive', false)
+  );
+
+  const [travelChecklist, setTravelChecklist] = useState<TravelChecklistItem[]>(() => {
+    const stored = readStorage<TravelChecklistItem[]>('hiam_travelChecklist', []);
+    return stored.length > 0 ? stored : DEFAULT_TRAVEL_CHECKLIST;
+  });
+
+  const [importantDates, setImportantDates] = useState<ImportantDateItem[]>(() =>
+    readStorage<ImportantDateItem[]>('hiam_importantDates', [])
+  );
+
+  const [trashItems, setTrashItems] = useState<TrashItem[]>(() =>
+    readStorage<TrashItem[]>('hiam_trashItems', [])
+  );
+
+  const [viagensSubTab, setViagensSubTab] = useState<ViagensSubTab>('viagens');
+  const [viagensNavNonce, setViagensNavNonce] = useState(0);
 
   const [currentAdmin, setCurrentAdmin] = useState<AdminUser | null>(() => {
     const stored = readStorage<AdminUser[]>('hiam_adminsList', [DEFAULT_ADMIN]);
@@ -287,12 +338,26 @@ export default function App() {
   } | null>(null);
 
   const notify = useCallback(
-    (text: string, variant: 'success' | 'error' | 'info' = 'info') => {
+    (
+      text: string,
+      variant: 'success' | 'error' | 'info' = 'info',
+      options?: { undoLabel?: string; onUndo?: () => void; durationMs?: number }
+    ) => {
       const id = Date.now() + Math.floor(Math.random() * 1000);
-      setToasts((prev) => [...prev, { id, text, variant }]);
+      setToasts((prev) => [
+        ...prev,
+        {
+          id,
+          text,
+          variant,
+          undoLabel: options?.undoLabel,
+          onUndo: options?.onUndo,
+        },
+      ]);
+      const duration = options?.durationMs ?? (options?.onUndo ? 6500 : 3200);
       setTimeout(() => {
         setToasts((prev) => prev.filter((t) => t.id !== id));
-      }, 3200);
+      }, duration);
     },
     []
   );
@@ -320,7 +385,14 @@ export default function App() {
     tarefasList,
     tarefasListaPadrao,
     saudeByUser,
-    whatsappSchedules,
+    notificationPrefs,
+    houseNotes,
+    weatherConfig,
+    tripsList,
+    travelModeActive,
+    travelChecklist,
+    importantDates,
+    trashItems,
   });
   stateRef.current = {
     mediaList,
@@ -333,7 +405,14 @@ export default function App() {
     tarefasList,
     tarefasListaPadrao,
     saudeByUser,
-    whatsappSchedules,
+    notificationPrefs,
+    houseNotes,
+    weatherConfig,
+    tripsList,
+    travelModeActive,
+    travelChecklist,
+    importantDates,
+    trashItems,
   };
 
   const persistAll = useCallback(
@@ -348,7 +427,14 @@ export default function App() {
       tarefasList?: TaskItem[];
       tarefasListaPadrao?: TaskItem[];
       saudeByUser?: Record<string, HealthData>;
-      whatsappSchedules?: WhatsAppSchedule[];
+      notificationPrefs?: NotificationPrefs;
+      houseNotes?: HouseNote[];
+      weatherConfig?: WeatherConfig | null;
+      tripsList?: TripItem[];
+      travelModeActive?: boolean;
+      travelChecklist?: TravelChecklistItem[];
+      importantDates?: ImportantDateItem[];
+      trashItems?: TrashItem[];
     }) => {
       const merged = {
         mediaList: next.mediaList ?? stateRef.current.mediaList,
@@ -361,7 +447,17 @@ export default function App() {
         tarefasList: next.tarefasList ?? stateRef.current.tarefasList,
         tarefasListaPadrao: next.tarefasListaPadrao ?? stateRef.current.tarefasListaPadrao,
         saudeByUser: next.saudeByUser ?? stateRef.current.saudeByUser,
-        whatsappSchedules: next.whatsappSchedules ?? stateRef.current.whatsappSchedules,
+        notificationPrefs: next.notificationPrefs ?? stateRef.current.notificationPrefs,
+        houseNotes: next.houseNotes ?? stateRef.current.houseNotes,
+        weatherConfig:
+          next.weatherConfig !== undefined
+            ? next.weatherConfig
+            : stateRef.current.weatherConfig,
+        tripsList: next.tripsList ?? stateRef.current.tripsList,
+        travelModeActive: next.travelModeActive ?? stateRef.current.travelModeActive,
+        travelChecklist: next.travelChecklist ?? stateRef.current.travelChecklist,
+        importantDates: next.importantDates ?? stateRef.current.importantDates,
+        trashItems: next.trashItems ?? stateRef.current.trashItems,
       };
 
       localStorage.setItem('hiam_mediaList', JSON.stringify(merged.mediaList));
@@ -384,13 +480,27 @@ export default function App() {
       );
       localStorage.setItem('hiam_saudeByUser', JSON.stringify(merged.saudeByUser));
       localStorage.setItem(
-        'hiam_whatsappSchedules',
-        JSON.stringify(merged.whatsappSchedules)
+        'hiam_notificationPrefs',
+        JSON.stringify(merged.notificationPrefs)
       );
+      localStorage.setItem('hiam_houseNotes', JSON.stringify(merged.houseNotes));
+      if (merged.weatherConfig) {
+        localStorage.setItem('hiam_weatherConfig', JSON.stringify(merged.weatherConfig));
+      }
+      localStorage.setItem('hiam_tripsList', JSON.stringify(merged.tripsList));
+      localStorage.setItem('hiam_travelModeActive', JSON.stringify(merged.travelModeActive));
+      localStorage.setItem('hiam_travelChecklist', JSON.stringify(merged.travelChecklist));
+      localStorage.setItem('hiam_importantDates', JSON.stringify(merged.importantDates));
+      localStorage.setItem('hiam_trashItems', JSON.stringify(merged.trashItems));
       updateTimestamp();
 
+      const cloudPayload = {
+        ...merged,
+        weatherConfig: merged.weatherConfig || undefined,
+      };
+
       if (!cloudBlockedRef.current) {
-        saveToCloud(merged).catch((e) => {
+        saveToCloud(cloudPayload).catch((e) => {
           if (isFirestorePermissionError(e)) {
             cloudBlockedRef.current = true;
             setSyncStatusLabel('Modo Local');
@@ -516,12 +626,44 @@ export default function App() {
             setSaudeByUser(migrated);
             localStorage.setItem('hiam_saudeByUser', JSON.stringify(migrated));
           }
-          if (Array.isArray(dados.whatsappSchedules)) {
-            setWhatsappSchedules(dados.whatsappSchedules);
+          if (dados.notificationPrefs && typeof dados.notificationPrefs === 'object') {
+            const mergedPrefs: NotificationPrefs = {
+              ...DEFAULT_NOTIFICATION_PREFS,
+              ...dados.notificationPrefs,
+            };
+            setNotificationPrefs(mergedPrefs);
+            localStorage.setItem('hiam_notificationPrefs', JSON.stringify(mergedPrefs));
+          }
+          if (Array.isArray(dados.houseNotes)) {
+            setHouseNotes(dados.houseNotes);
+            localStorage.setItem('hiam_houseNotes', JSON.stringify(dados.houseNotes));
+          }
+          if (dados.weatherConfig) {
+            setWeatherConfig(dados.weatherConfig);
+            localStorage.setItem('hiam_weatherConfig', JSON.stringify(dados.weatherConfig));
+          }
+          if (Array.isArray(dados.tripsList)) {
+            setTripsList(dados.tripsList);
+            localStorage.setItem('hiam_tripsList', JSON.stringify(dados.tripsList));
+          }
+          if (typeof dados.travelModeActive === 'boolean') {
+            setTravelModeActive(dados.travelModeActive);
             localStorage.setItem(
-              'hiam_whatsappSchedules',
-              JSON.stringify(dados.whatsappSchedules)
+              'hiam_travelModeActive',
+              JSON.stringify(dados.travelModeActive)
             );
+          }
+          if (Array.isArray(dados.travelChecklist) && dados.travelChecklist.length > 0) {
+            setTravelChecklist(dados.travelChecklist);
+            localStorage.setItem('hiam_travelChecklist', JSON.stringify(dados.travelChecklist));
+          }
+          if (Array.isArray(dados.importantDates)) {
+            setImportantDates(dados.importantDates);
+            localStorage.setItem('hiam_importantDates', JSON.stringify(dados.importantDates));
+          }
+          if (Array.isArray(dados.trashItems)) {
+            setTrashItems(dados.trashItems);
+            localStorage.setItem('hiam_trashItems', JSON.stringify(dados.trashItems));
           }
 
           // Mirror per-user financeiro_<login> state into localStorage so other devices
@@ -580,7 +722,7 @@ export default function App() {
             tarefasList: stateRef.current.tarefasList,
             tarefasListaPadrao: stateRef.current.tarefasListaPadrao,
             saudeByUser: stateRef.current.saudeByUser,
-            whatsappSchedules: stateRef.current.whatsappSchedules,
+            notificationPrefs: stateRef.current.notificationPrefs,
           }).catch((e) => {
             if (isFirestorePermissionError(e)) {
               cloudBlockedRef.current = true;
@@ -695,12 +837,41 @@ export default function App() {
           setSaudeByUser(migrated);
           localStorage.setItem('hiam_saudeByUser', JSON.stringify(migrated));
         }
-        if (Array.isArray(dados.whatsappSchedules)) {
-          setWhatsappSchedules(dados.whatsappSchedules);
-          localStorage.setItem(
-            'hiam_whatsappSchedules',
-            JSON.stringify(dados.whatsappSchedules)
-          );
+        if (dados.notificationPrefs && typeof dados.notificationPrefs === 'object') {
+          const mergedPrefs: NotificationPrefs = {
+            ...DEFAULT_NOTIFICATION_PREFS,
+            ...dados.notificationPrefs,
+          };
+          setNotificationPrefs(mergedPrefs);
+          localStorage.setItem('hiam_notificationPrefs', JSON.stringify(mergedPrefs));
+        }
+        if (Array.isArray(dados.houseNotes)) {
+          setHouseNotes(dados.houseNotes);
+          localStorage.setItem('hiam_houseNotes', JSON.stringify(dados.houseNotes));
+        }
+        if (dados.weatherConfig) {
+          setWeatherConfig(dados.weatherConfig);
+          localStorage.setItem('hiam_weatherConfig', JSON.stringify(dados.weatherConfig));
+        }
+        if (Array.isArray(dados.tripsList)) {
+          setTripsList(dados.tripsList);
+          localStorage.setItem('hiam_tripsList', JSON.stringify(dados.tripsList));
+        }
+        if (typeof dados.travelModeActive === 'boolean') {
+          setTravelModeActive(dados.travelModeActive);
+          localStorage.setItem('hiam_travelModeActive', JSON.stringify(dados.travelModeActive));
+        }
+        if (Array.isArray(dados.travelChecklist) && dados.travelChecklist.length > 0) {
+          setTravelChecklist(dados.travelChecklist);
+          localStorage.setItem('hiam_travelChecklist', JSON.stringify(dados.travelChecklist));
+        }
+        if (Array.isArray(dados.importantDates)) {
+          setImportantDates(dados.importantDates);
+          localStorage.setItem('hiam_importantDates', JSON.stringify(dados.importantDates));
+        }
+        if (Array.isArray(dados.trashItems)) {
+          setTrashItems(dados.trashItems);
+          localStorage.setItem('hiam_trashItems', JSON.stringify(dados.trashItems));
         }
         const rawDados = dados as Record<string, unknown>;
         const knownAdmins =
@@ -820,24 +991,122 @@ export default function App() {
     if (act) {
       act();
     } else if (targetTab) {
+      if (!canAccessTab(activeUser, targetTab)) {
+        notify('Este usuário não tem permissão para acessar esta aba.', 'error');
+        setActiveTab('home');
+        return true;
+      }
       setActiveTab(targetTab);
     }
     return true;
   };
 
+  const MAX_TRASH_ITEMS = 80;
+
+  const pushDeletedToTrash = useCallback(
+    <T extends { id: number }>(
+      entityType: TrashEntityType,
+      entityLabel: string,
+      prevList: T[],
+      nextList: T[],
+      getName: (item: T) => string,
+      restoreFn: (restoredItems: T[]) => void
+    ): TrashItem[] => {
+      const nextIds = new Set(nextList.map((i) => i.id));
+      const removed = prevList.filter((i) => !nextIds.has(i.id));
+      if (removed.length === 0) return stateRef.current.trashItems;
+
+      const stamp = new Date().toLocaleString('pt-BR', {
+        day: '2-digit',
+        month: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      const created: TrashItem[] = removed.map((item, idx) => ({
+        id: `${entityType}-${item.id}-${Date.now()}-${idx}`,
+        entityType,
+        entityLabel,
+        itemName: getName(item) || 'Item sem nome',
+        deletedAt: stamp,
+        data: item,
+      }));
+      const createdIds = new Set(created.map((c) => c.id));
+      const nextTrash = [...created, ...stateRef.current.trashItems].slice(0, MAX_TRASH_ITEMS);
+      setTrashItems(nextTrash);
+
+      notify(
+        removed.length === 1
+          ? `"${created[0].itemName}" movido para a Lixeira.`
+          : `${removed.length} itens de ${entityLabel} movidos para a Lixeira.`,
+        'info',
+        {
+          undoLabel: 'Desfazer',
+          onUndo: () => {
+            restoreFn(removed);
+            const cleanedTrash = stateRef.current.trashItems.filter(
+              (t) => !createdIds.has(t.id)
+            );
+            setTrashItems(cleanedTrash);
+            persistAll({ trashItems: cleanedTrash });
+            notify('Item restaurado!', 'success');
+          },
+        }
+      );
+
+      return nextTrash;
+    },
+    [notify, persistAll]
+  );
+
   const handleSaveMediaList = (nextList: MediaItem[]) => {
+    const nextTrash = pushDeletedToTrash(
+      'tv',
+      'TV / Séries',
+      mediaList,
+      nextList,
+      (m) => m.nome,
+      (items) => {
+        const merged = [...stateRef.current.mediaList, ...items];
+        setMediaList(merged);
+        persistAll({ mediaList: merged });
+      }
+    );
     setMediaList(nextList);
-    persistAll({ mediaList: nextList });
+    persistAll({ mediaList: nextList, trashItems: nextTrash });
   };
 
   const handleSaveAcessos = (nextAcessos: AccessAccount[]) => {
+    const nextTrash = pushDeletedToTrash(
+      'contas',
+      'Contas / Senhas da Casa',
+      acessosList,
+      nextAcessos,
+      (a) => `${a.tipoConta} · ${a.nome}`,
+      (items) => {
+        const merged = [...stateRef.current.acessosList, ...items];
+        setAcessosList(merged);
+        persistAll({ acessosList: merged });
+      }
+    );
     setAcessosList(nextAcessos);
-    persistAll({ acessosList: nextAcessos });
+    persistAll({ acessosList: nextAcessos, trashItems: nextTrash });
   };
 
   const handleSaveSenhasPessoais = (nextSenhas: PersonalCredential[]) => {
+    const nextTrash = pushDeletedToTrash(
+      'senhas-pessoais',
+      'Senhas Pessoais',
+      senhasPessoaisList,
+      nextSenhas,
+      (s) => s.servico,
+      (items) => {
+        const merged = [...stateRef.current.senhasPessoaisList, ...items];
+        setSenhasPessoaisList(merged);
+        persistAll({ senhasPessoaisList: merged });
+      }
+    );
     setSenhasPessoaisList(nextSenhas);
-    persistAll({ senhasPessoaisList: nextSenhas });
+    persistAll({ senhasPessoaisList: nextSenhas, trashItems: nextTrash });
   };
 
   const handleSaveAdmins = (nextAdmins: AdminUser[], updatedCurrent?: AdminUser) => {
@@ -896,8 +1165,20 @@ export default function App() {
   };
 
   const handleSaveCompras = (nextCompras: ShoppingItem[]) => {
+    const nextTrash = pushDeletedToTrash(
+      'compras',
+      'Compras',
+      comprasList,
+      nextCompras,
+      (c) => c.nome,
+      (items) => {
+        const merged = [...items, ...stateRef.current.comprasList];
+        setComprasList(merged);
+        persistAll({ comprasList: merged });
+      }
+    );
     setComprasList(nextCompras);
-    persistAll({ comprasList: nextCompras });
+    persistAll({ comprasList: nextCompras, trashItems: nextTrash });
   };
 
   const handleSaveListaPadrao = (nextPadrao: ShoppingItem[]) => {
@@ -924,8 +1205,20 @@ export default function App() {
   };
 
   const handleSaveTarefas = (nextTarefas: TaskItem[]) => {
+    const nextTrash = pushDeletedToTrash(
+      'tarefas',
+      'Tarefas',
+      tarefasList,
+      nextTarefas,
+      (t) => t.nome,
+      (items) => {
+        const merged = [...items, ...stateRef.current.tarefasList];
+        setTarefasList(merged);
+        persistAll({ tarefasList: merged });
+      }
+    );
     setTarefasList(nextTarefas);
-    persistAll({ tarefasList: nextTarefas });
+    persistAll({ tarefasList: nextTarefas, trashItems: nextTrash });
   };
 
   const handleSaveTarefasListaPadrao = (nextPadrao: TaskItem[]) => {
@@ -966,9 +1259,176 @@ export default function App() {
     persistAll({ saudeByUser: updated });
   };
 
-  const handleSaveWhatsAppSchedules = (nextSchedules: WhatsAppSchedule[]) => {
-    setWhatsappSchedules(nextSchedules);
-    persistAll({ whatsappSchedules: nextSchedules });
+  const handleSaveNotificationPrefs = useCallback(
+    (nextPrefs: NotificationPrefs) => {
+      setNotificationPrefs(nextPrefs);
+      persistAll({ notificationPrefs: nextPrefs });
+    },
+    [persistAll]
+  );
+
+  const activeAlerts = useMemo(
+    () =>
+      computeActiveAlerts({
+        acessosList,
+        importantDates,
+        tarefasList,
+        comprasList,
+        prefs: notificationPrefs,
+      }),
+    [acessosList, importantDates, tarefasList, comprasList, notificationPrefs]
+  );
+
+  useEffect(() => {
+    if (!notificationPrefs.enabled || activeAlerts.length === 0) return;
+    void dispatchPendingDeviceAlerts(activeAlerts, notificationPrefs);
+  }, [activeAlerts, notificationPrefs]);
+
+  const handleSaveHouseNotes = (nextNotes: HouseNote[]) => {
+    const nextTrash = pushDeletedToTrash(
+      'recados',
+      'Recados',
+      houseNotes,
+      nextNotes,
+      (n) => n.texto.slice(0, 60),
+      (items) => {
+        const merged = [...items, ...stateRef.current.houseNotes];
+        setHouseNotes(merged);
+        persistAll({ houseNotes: merged });
+      }
+    );
+    setHouseNotes(nextNotes);
+    persistAll({ houseNotes: nextNotes, trashItems: nextTrash });
+  };
+
+  const handleSaveWeatherConfig = (nextConfig: WeatherConfig) => {
+    setWeatherConfig(nextConfig);
+    persistAll({ weatherConfig: nextConfig });
+  };
+
+  const handleSaveTrips = (nextTrips: TripItem[]) => {
+    const nextTrash = pushDeletedToTrash(
+      'viagens',
+      'Viagens',
+      tripsList,
+      nextTrips,
+      (t) => t.destino,
+      (items) => {
+        const merged = [...items, ...stateRef.current.tripsList];
+        setTripsList(merged);
+        persistAll({ tripsList: merged });
+      }
+    );
+    setTripsList(nextTrips);
+    persistAll({ tripsList: nextTrips, trashItems: nextTrash });
+  };
+
+  const handleToggleTravelMode = (active: boolean) => {
+    setTravelModeActive(active);
+    persistAll({ travelModeActive: active });
+  };
+
+  const handleSaveTravelChecklist = (nextChecklist: TravelChecklistItem[]) => {
+    setTravelChecklist(nextChecklist);
+    persistAll({ travelChecklist: nextChecklist });
+  };
+
+  const handleSaveImportantDates = (nextDates: ImportantDateItem[]) => {
+    const nextTrash = pushDeletedToTrash(
+      'datas',
+      'Datas / Aniversários',
+      importantDates,
+      nextDates,
+      (d) => d.titulo,
+      (items) => {
+        const merged = [...stateRef.current.importantDates, ...items];
+        setImportantDates(merged);
+        persistAll({ importantDates: merged });
+      }
+    );
+    setImportantDates(nextDates);
+    persistAll({ importantDates: nextDates, trashItems: nextTrash });
+  };
+
+  const handleRestoreTrashItem = (trashId: string) => {
+    const entry = trashItems.find((t) => t.id === trashId);
+    if (!entry) return;
+    const nextTrash = trashItems.filter((t) => t.id !== trashId);
+    const payload: Parameters<typeof persistAll>[0] = { trashItems: nextTrash };
+
+    switch (entry.entityType) {
+      case 'compras': {
+        const next = [entry.data as ShoppingItem, ...comprasList];
+        setComprasList(next);
+        payload.comprasList = next;
+        break;
+      }
+      case 'tarefas': {
+        const next = [entry.data as TaskItem, ...tarefasList];
+        setTarefasList(next);
+        payload.tarefasList = next;
+        break;
+      }
+      case 'contas': {
+        const next = [...acessosList, entry.data as AccessAccount];
+        setAcessosList(next);
+        payload.acessosList = next;
+        break;
+      }
+      case 'senhas-pessoais': {
+        const next = [...senhasPessoaisList, entry.data as PersonalCredential];
+        setSenhasPessoaisList(next);
+        payload.senhasPessoaisList = next;
+        break;
+      }
+      case 'tv': {
+        const next = [...mediaList, entry.data as MediaItem];
+        setMediaList(next);
+        payload.mediaList = next;
+        break;
+      }
+      case 'recados': {
+        const next = [entry.data as HouseNote, ...houseNotes];
+        setHouseNotes(next);
+        payload.houseNotes = next;
+        break;
+      }
+      case 'viagens': {
+        const next = [entry.data as TripItem, ...tripsList];
+        setTripsList(next);
+        payload.tripsList = next;
+        break;
+      }
+      case 'datas': {
+        const next = [...importantDates, entry.data as ImportantDateItem];
+        setImportantDates(next);
+        payload.importantDates = next;
+        break;
+      }
+    }
+
+    setTrashItems(nextTrash);
+    persistAll(payload);
+    notify(`"${entry.itemName}" restaurado!`, 'success');
+  };
+
+  const handleDeleteTrashItem = (trashId: string) => {
+    const nextTrash = trashItems.filter((t) => t.id !== trashId);
+    setTrashItems(nextTrash);
+    persistAll({ trashItems: nextTrash });
+    notify('Item removido definitivamente.', 'info');
+  };
+
+  const handleEmptyTrash = () => {
+    setTrashItems([]);
+    persistAll({ trashItems: [] });
+    notify('Lixeira esvaziada.', 'info');
+  };
+
+  const handleOpenViagensSubTab = (sub: ViagensSubTab) => {
+    setViagensSubTab(sub);
+    setViagensNavNonce((n) => n + 1);
+    setActiveTab('viagens');
   };
 
   const isVipLogado = Boolean(currentAdmin && currentAdmin.vip === true);
@@ -977,6 +1437,7 @@ export default function App() {
     <div className="bg-slate-950 text-slate-100 font-sans min-h-dvh flex overflow-x-hidden">
       <Sidebar
         activeTab={activeTab}
+        currentAdmin={currentAdmin}
         menuMinimizado={menuMinimizado}
         onToggleMinimizar={() => setMenuMinimizado((prev) => !prev)}
         onSelectTab={(tab) => {
@@ -989,6 +1450,9 @@ export default function App() {
         lastSyncTime={lastSyncTime}
         onForceRefresh={handleForceRefresh}
         isSyncing={isSyncing}
+        alertCount={activeAlerts.length}
+        alertsEnabled={notificationPrefs.enabled}
+        onOpenAlerts={() => setAlertsModalOpen(true)}
       />
 
       <main
@@ -1008,6 +1472,14 @@ export default function App() {
             tarefasList={tarefasList}
             saudeData={currentSaudeData}
             currentAdmin={currentAdmin}
+            houseNotes={houseNotes}
+            weatherConfig={weatherConfig}
+            importantDates={importantDates}
+            travelModeActive={travelModeActive}
+            travelChecklist={travelChecklist}
+            onSaveHouseNotes={handleSaveHouseNotes}
+            onSaveWeatherConfig={handleSaveWeatherConfig}
+            onOpenViagensSubTab={handleOpenViagensSubTab}
             onSelectTab={(tab) => {
               if (tab === 'tv') setTvNavigationTarget(null);
               if (tab === 'automacao') setAutomacaoNavigationTarget(null);
@@ -1020,6 +1492,10 @@ export default function App() {
             onPayBill={handleHomePayBill}
             onOpenMedia={handleOpenMediaFromSearch}
             onOpenDevice={handleOpenDeviceFromSearch}
+            onNotify={notify}
+            alertCount={activeAlerts.length}
+            alertsEnabled={notificationPrefs.enabled}
+            onOpenAlerts={() => setAlertsModalOpen(true)}
           />
         )}
 
@@ -1067,6 +1543,25 @@ export default function App() {
             onSaveTarefas={handleSaveTarefas}
             onSaveListaPadrao={handleSaveTarefasListaPadrao}
             onToggleTarefa={handleToggleTarefa}
+            onRequestConfirm={(message, onConfirm) =>
+              setConfirmState({ message, onConfirm })
+            }
+            onNotify={notify}
+          />
+        )}
+
+        {activeTab === 'viagens' && (
+          <ViagensTab
+            key={viagensNavNonce}
+            tripsList={tripsList}
+            travelModeActive={travelModeActive}
+            travelChecklist={travelChecklist}
+            importantDates={importantDates}
+            initialSubTab={viagensSubTab}
+            onSaveTrips={handleSaveTrips}
+            onToggleTravelMode={handleToggleTravelMode}
+            onSaveTravelChecklist={handleSaveTravelChecklist}
+            onSaveImportantDates={handleSaveImportantDates}
             onRequestConfirm={(message, onConfirm) =>
               setConfirmState({ message, onConfirm })
             }
@@ -1139,21 +1634,14 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'whatsapp' && (
-          <WhatsAppTab
-            schedules={whatsappSchedules}
-            onSaveSchedules={handleSaveWhatsAppSchedules}
-            onRequestConfirm={(message, onConfirm) =>
-              setConfirmState({ message, onConfirm })
-            }
-            onNotify={notify}
-          />
-        )}
-
         {activeTab === 'administrador' && (
           <AdministradorTab
             adminsList={adminsList}
             currentAdmin={currentAdmin}
+            trashItems={trashItems}
+            onRestoreTrashItem={handleRestoreTrashItem}
+            onDeleteTrashItem={handleDeleteTrashItem}
+            onEmptyTrash={handleEmptyTrash}
             onSaveAdmins={handleSaveAdmins}
             onExportBackup={() => {
               const snapshot = {
@@ -1169,7 +1657,14 @@ export default function App() {
                   tarefasList: stateRef.current.tarefasList,
                   tarefasListaPadrao: stateRef.current.tarefasListaPadrao,
                   saudeByUser: stateRef.current.saudeByUser,
-                  whatsappSchedules: stateRef.current.whatsappSchedules,
+                  notificationPrefs: stateRef.current.notificationPrefs,
+                  houseNotes: stateRef.current.houseNotes,
+                  weatherConfig: stateRef.current.weatherConfig,
+                  tripsList: stateRef.current.tripsList,
+                  travelModeActive: stateRef.current.travelModeActive,
+                  travelChecklist: stateRef.current.travelChecklist,
+                  importantDates: stateRef.current.importantDates,
+                  trashItems: stateRef.current.trashItems,
                 },
               };
               const blob = new Blob([JSON.stringify(snapshot, null, 2)], {
@@ -1234,9 +1729,41 @@ export default function App() {
                   setSaudeByUser(d.saudeByUser as Record<string, HealthData>);
                   nextPayload.saudeByUser = d.saudeByUser as Record<string, HealthData>;
                 }
-                if (Array.isArray(d.whatsappSchedules)) {
-                  setWhatsappSchedules(d.whatsappSchedules as WhatsAppSchedule[]);
-                  nextPayload.whatsappSchedules = d.whatsappSchedules as WhatsAppSchedule[];
+                if (d.notificationPrefs && typeof d.notificationPrefs === 'object') {
+                  const mergedPrefs: NotificationPrefs = {
+                    ...DEFAULT_NOTIFICATION_PREFS,
+                    ...(d.notificationPrefs as Partial<NotificationPrefs>),
+                  };
+                  setNotificationPrefs(mergedPrefs);
+                  nextPayload.notificationPrefs = mergedPrefs;
+                }
+                if (Array.isArray(d.houseNotes)) {
+                  setHouseNotes(d.houseNotes as HouseNote[]);
+                  nextPayload.houseNotes = d.houseNotes as HouseNote[];
+                }
+                if (d.weatherConfig && typeof d.weatherConfig === 'object') {
+                  setWeatherConfig(d.weatherConfig as WeatherConfig);
+                  nextPayload.weatherConfig = d.weatherConfig as WeatherConfig;
+                }
+                if (Array.isArray(d.tripsList)) {
+                  setTripsList(d.tripsList as TripItem[]);
+                  nextPayload.tripsList = d.tripsList as TripItem[];
+                }
+                if (typeof d.travelModeActive === 'boolean') {
+                  setTravelModeActive(d.travelModeActive);
+                  nextPayload.travelModeActive = d.travelModeActive;
+                }
+                if (Array.isArray(d.travelChecklist)) {
+                  setTravelChecklist(d.travelChecklist as TravelChecklistItem[]);
+                  nextPayload.travelChecklist = d.travelChecklist as TravelChecklistItem[];
+                }
+                if (Array.isArray(d.importantDates)) {
+                  setImportantDates(d.importantDates as ImportantDateItem[]);
+                  nextPayload.importantDates = d.importantDates as ImportantDateItem[];
+                }
+                if (Array.isArray(d.trashItems)) {
+                  setTrashItems(d.trashItems as TrashItem[]);
+                  nextPayload.trashItems = d.trashItems as TrashItem[];
                 }
                 if (Object.keys(nextPayload).length === 0) {
                   notify('O arquivo não contém dados compatíveis para restaurar.', 'error');
@@ -1263,6 +1790,22 @@ export default function App() {
         onClose={() => setHomePayTarget(null)}
         onSaveAcessos={handleSaveAcessos}
         onFinanceiroLaunched={() => setFinanceiroSyncTick((n) => n + 1)}
+        onNotify={notify}
+      />
+
+      <AlertsModal
+        isOpen={alertsModalOpen}
+        prefs={notificationPrefs}
+        activeAlerts={activeAlerts}
+        onSavePrefs={handleSaveNotificationPrefs}
+        onNavigateAlert={(tab, isProtected) => {
+          if (isProtected) {
+            handleRequestProtectedTab(tab);
+          } else {
+            setActiveTab(tab);
+          }
+        }}
+        onClose={() => setAlertsModalOpen(false)}
         onNotify={notify}
       />
 
@@ -1315,7 +1858,7 @@ export default function App() {
           {toasts.map((t) => (
             <div
               key={t.id}
-              className={`px-4 py-3 rounded-xl border text-xs font-semibold shadow-xl backdrop-blur-md ${
+              className={`px-4 py-3 rounded-xl border text-xs font-semibold shadow-xl backdrop-blur-md flex items-center justify-between gap-3 ${
                 t.variant === 'error'
                   ? 'bg-rose-950/90 border-rose-700 text-rose-200'
                   : t.variant === 'success'
@@ -1323,7 +1866,19 @@ export default function App() {
                     : 'bg-slate-900/95 border-slate-700 text-slate-200'
               }`}
             >
-              {t.text}
+              <span className="min-w-0">{t.text}</span>
+              {t.onUndo && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    t.onUndo?.();
+                    setToasts((prev) => prev.filter((item) => item.id !== t.id));
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-200 font-bold shrink-0 cursor-pointer transition"
+                >
+                  {t.undoLabel || 'Desfazer'}
+                </button>
+              )}
             </div>
           ))}
         </div>

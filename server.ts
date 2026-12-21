@@ -3,7 +3,6 @@ import express, { type Request, type Response } from 'express';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { registerWhatsAppRoutes } from './serverWhatsapp.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -159,8 +158,6 @@ async function startServer() {
       timestamp: new Date().toISOString(),
     });
   });
-
-  registerWhatsAppRoutes(app, __dirname);
 
   app.post('/api/automacao/trigger', async (req: Request, res: Response) => {
     const safeUrl = isSafeExternalHttpUrl(req.body?.webhookUrl);

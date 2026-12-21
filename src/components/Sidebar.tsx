@@ -10,7 +10,9 @@ import {
   ShieldCheck,
   Key,
   CircleDollarSign,
-  MessageCircle,
+  Bell,
+  BellRing,
+  Plane,
   UserCog,
   ChevronsLeft,
   ChevronsRight,
@@ -20,10 +22,12 @@ import {
   X,
 } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
-import type { TabId } from '../types';
+import { canAccessTab } from '../data/defaultTravelData';
+import type { AdminUser, TabId } from '../types';
 
 interface SidebarProps {
   activeTab: TabId;
+  currentAdmin: AdminUser | null;
   menuMinimizado: boolean;
   onToggleMinimizar: () => void;
   onSelectTab: (tab: TabId) => void;
@@ -32,10 +36,14 @@ interface SidebarProps {
   lastSyncTime: string;
   onForceRefresh: () => void;
   isSyncing: boolean;
+  alertCount: number;
+  alertsEnabled: boolean;
+  onOpenAlerts: () => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
   activeTab,
+  currentAdmin,
   menuMinimizado,
   onToggleMinimizar,
   onSelectTab,
@@ -44,10 +52,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
   lastSyncTime,
   onForceRefresh,
   isSyncing,
+  alertCount,
+  alertsEnabled,
+  onOpenAlerts,
 }) => {
   const [mobileOpen, setMobileOpen] = useState(false);
 
-  const navItems: {
+  const allNavItems: {
     id: TabId;
     label: string;
     icon: React.ReactNode;
@@ -85,6 +96,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
       accentBox: 'bg-cyan-500/10 border-cyan-500/20 text-cyan-400',
     },
     {
+      id: 'viagens',
+      label: 'Viagens & Datas',
+      icon: <Plane className="w-[18px] h-[18px] shrink-0" />,
+      accentBox: 'bg-teal-500/10 border-teal-500/20 text-teal-400',
+    },
+    {
       id: 'saude',
       label: 'Saúde',
       icon: <HeartPulse className="w-[18px] h-[18px] shrink-0" />,
@@ -120,13 +137,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
       protected: true,
     },
     {
-      id: 'whatsapp',
-      label: 'WhatsApp',
-      icon: <MessageCircle className="w-[18px] h-[18px] shrink-0" />,
-      accentBox: 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400',
-      protected: true,
-    },
-    {
       id: 'administrador',
       label: 'Administrador',
       icon: <UserCog className="w-[18px] h-[18px] shrink-0" />,
@@ -134,6 +144,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       protected: true,
     },
   ];
+  const navItems = allNavItems.filter((item) => canAccessTab(currentAdmin, item.id));
 
   const handleNavClick = (item: (typeof navItems)[number]) => {
     setMobileOpen(false);
@@ -165,6 +176,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </span>
         </div>
         <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={onOpenAlerts}
+            className="relative p-2 rounded-xl bg-slate-800 text-amber-400 hover:bg-slate-700 cursor-pointer"
+            title="Alertas no Aparelho"
+            aria-label="Alertas no Aparelho"
+          >
+            {alertsEnabled ? (
+              <BellRing className="w-4 h-4" />
+            ) : (
+              <Bell className="w-4 h-4 text-slate-300" />
+            )}
+            {alertCount > 0 && (
+              <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center leading-none">
+                {alertCount > 9 ? '9+' : alertCount}
+              </span>
+            )}
+          </button>
           <button
             type="button"
             onClick={onForceRefresh}
@@ -289,6 +318,34 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </div>
             </>
           )}
+          <button
+            type="button"
+            onClick={onOpenAlerts}
+            title="Alertas no Aparelho"
+            className={`relative w-full text-xs font-semibold py-2.5 px-3 rounded-xl border transition flex items-center justify-center gap-2 cursor-pointer ${
+              alertCount > 0
+                ? 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/40 text-amber-200'
+                : 'bg-slate-800/80 hover:bg-slate-700 border-slate-700/60 text-slate-200'
+            }`}
+          >
+            {alertsEnabled ? (
+              <BellRing className="w-3.5 h-3.5 shrink-0 text-amber-400" />
+            ) : (
+              <Bell className="w-3.5 h-3.5 shrink-0 text-slate-300" />
+            )}
+            {!menuMinimizado && (
+              <span className="whitespace-nowrap shrink-0">Alertas</span>
+            )}
+            {alertCount > 0 && (
+              <span
+                className={`${
+                  menuMinimizado ? 'absolute -top-1 -right-1' : 'ml-auto'
+                } min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center leading-none`}
+              >
+                {alertCount > 9 ? '9+' : alertCount}
+              </span>
+            )}
+          </button>
           <PWAInstallButton compact={menuMinimizado} />
           <button
             type="button"

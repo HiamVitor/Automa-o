@@ -4,12 +4,19 @@ import type {
   AccessAccount,
   AdminUser,
   HealthData,
+  HouseNote,
+  ImportantDateItem,
   MediaItem,
+  NotificationPrefs,
+  PackingItem,
   PersonalCredential,
   ShoppingItem,
   SmartDevice,
   TaskItem,
-  WhatsAppSchedule,
+  TrashItem,
+  TravelChecklistItem,
+  TripItem,
+  WeatherConfig,
 } from '../types';
 
 const firebaseConfig = {
@@ -50,7 +57,15 @@ export interface CloudPayload {
   tarefasListaPadrao?: TaskItem[];
   saudeData?: HealthData;
   saudeByUser?: Record<string, HealthData>;
-  whatsappSchedules?: WhatsAppSchedule[];
+  notificationPrefs?: NotificationPrefs;
+  houseNotes?: HouseNote[];
+  weatherConfig?: WeatherConfig;
+  tripsList?: TripItem[];
+  packingTemplate?: PackingItem[];
+  travelModeActive?: boolean;
+  travelChecklist?: TravelChecklistItem[];
+  importantDates?: ImportantDateItem[];
+  trashItems?: TrashItem[];
   ultimaAtualizacao?: string;
 }
 

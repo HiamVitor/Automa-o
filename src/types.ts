@@ -9,7 +9,7 @@ export type TabId =
   | 'senhas'
   | 'senhas-pessoais'
   | 'financeiro'
-  | 'whatsapp'
+  | 'viagens'
   | 'administrador';
 
 export type TvSubPage = 'main' | 'filmes' | 'series' | 'animes' | 'detalhes';
@@ -79,6 +79,7 @@ export interface AdminUser {
   login: string;
   senha: string;
   vip: boolean;
+  allowedTabs?: TabId[];
 }
 
 export type DeviceCategory =
@@ -112,41 +113,14 @@ export interface SmartDevice {
   ativo: boolean;
 }
 
-export type WhatsAppFrequency = 'once' | 'daily' | 'weekly' | 'monthly' | 'interval';
-
-export interface WhatsAppSchedule {
-  id: string;
-  titulo: string;
-  telefone: string;
-  mensagem: string;
-  frequencia: WhatsAppFrequency;
-  intervaloDias?: number;
-  horario: string; // HH:MM
-  timezoneOffsetMinutes?: number;
-  ativo: boolean;
-  ultimoEnvioEm?: string;
-  proximoEnvioEm?: string;
-}
-
-export interface WhatsAppLogEntry {
-  id: string;
-  enviadoEm: string;
-  telefone: string;
-  titulo?: string;
-  mensagemPreview: string;
-  status: 'success' | 'error';
-  detalhe?: string;
-}
-
-export interface WhatsAppStatusResponse {
-  state: 'disconnected' | 'connecting' | 'qr' | 'connected' | 'error';
-  qrDataUrl: string | null;
-  connectedPhone: string | null;
-  connectedName: string | null;
-  lastError: string | null;
-  hasSavedSession: boolean;
-  logs: WhatsAppLogEntry[];
-  schedules: WhatsAppSchedule[];
+export interface NotificationPrefs {
+  enabled: boolean;
+  billsEnabled: boolean;
+  billsDaysBefore: number;
+  datesEnabled: boolean;
+  datesDaysBefore: number;
+  urgentTasksEnabled: boolean;
+  urgentComprasEnabled: boolean;
 }
 
 export type ShoppingCategory =
@@ -298,4 +272,90 @@ export interface ToastMessage {
   id: number;
   text: string;
   variant?: 'success' | 'error' | 'info';
+  undoLabel?: string;
+  onUndo?: () => void;
 }
+
+export type HouseNoteColor = 'amber' | 'blue' | 'emerald' | 'rose' | 'purple';
+
+export interface HouseNote {
+  id: number;
+  texto: string;
+  autor?: string;
+  cor: HouseNoteColor;
+  fixado: boolean;
+  criadoEm: string;
+}
+
+export interface WeatherConfig {
+  city: string;
+  region?: string;
+  latitude: number;
+  longitude: number;
+}
+
+export interface TripItineraryItem {
+  id: number;
+  dia: string;
+  horario?: string;
+  atividade: string;
+}
+
+export interface PackingItem {
+  id: number;
+  nome: string;
+  categoria: string;
+  empacotado: boolean;
+}
+
+export interface TripItem {
+  id: number;
+  destino: string;
+  dataInicio: string; // YYYY-MM-DD
+  dataFim: string; // YYYY-MM-DD
+  hospedagem?: string;
+  endereco?: string;
+  reserva?: string;
+  observacoes?: string;
+  roteiro: TripItineraryItem[];
+  mala: PackingItem[];
+  status: 'planejada' | 'em_viagem' | 'concluida';
+}
+
+export interface TravelChecklistItem {
+  id: number;
+  nome: string;
+  categoria: string;
+  feito: boolean;
+}
+
+export type ImportantDateType = 'aniversario' | 'evento' | 'feriado';
+
+export interface ImportantDateItem {
+  id: number;
+  titulo: string;
+  data: string; // YYYY-MM-DD
+  tipo: ImportantDateType;
+  recorrenteAnual: boolean;
+  notas?: string;
+}
+
+export type TrashEntityType =
+  | 'compras'
+  | 'tarefas'
+  | 'contas'
+  | 'senhas-pessoais'
+  | 'tv'
+  | 'recados'
+  | 'viagens'
+  | 'datas';
+
+export interface TrashItem {
+  id: string;
+  entityType: TrashEntityType;
+  entityLabel: string;
+  itemName: string;
+  deletedAt: string;
+  data: unknown;
+}
+
