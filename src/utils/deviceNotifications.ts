@@ -60,8 +60,8 @@ export async function showDeviceNotification(
   const options: NotificationOptions = {
     body,
     tag: tag || `automacao-casa-${Date.now()}`,
-    icon: '/pwa-192x192.png',
-    badge: '/pwa-192x192.png',
+    icon: `${import.meta.env.BASE_URL}pwa-192x192.png`,
+    badge: `${import.meta.env.BASE_URL}pwa-192x192.png`,
   };
 
   try {

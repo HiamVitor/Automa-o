@@ -224,7 +224,7 @@ export const FinanceiroTab: React.FC<FinanceiroTabProps> = ({
     );
   }
 
-  const iframeSrc = `/assets/aistudio/ABRIR_DIRETO_34659a41.html?userId=${encodeURIComponent(
+  const iframeSrc = `${import.meta.env.BASE_URL}assets/aistudio/ABRIR_DIRETO_34659a41.html?userId=${encodeURIComponent(
     userKey
   )}&userName=${encodeURIComponent(userName)}&userVip=${userVip}`;
 
